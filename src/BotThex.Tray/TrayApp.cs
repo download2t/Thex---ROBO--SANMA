@@ -1,0 +1,295 @@
+﻿using System.Diagnostics;
+using System.Drawing.Drawing2D;
+using System.Text.Json;
+using BotThex.Core.Config;
+using BotThex.Core.Runner;
+
+namespace BotThex.Tray;
+
+/// <summary>Ícone na bandeja + agendamento diário + janela de progresso.</summary>
+internal sealed class TrayApp : ApplicationContext
+{
+    private readonly BotConfig _cfg;
+    private readonly BotRunner _runner;
+    private readonly NotifyIcon _icon;
+    private readonly ProgressForm _form;
+    private readonly System.Windows.Forms.Timer _agendador;
+    private readonly System.Windows.Forms.Timer _monitor;
+    private bool _externoAtivo;
+    private string _externoUltimoLog = "";
+    private readonly SynchronizationContext _ui;
+    private readonly string _estadoPath;
+    private readonly ToolStripMenuItem _miExecutar;
+    private CancellationTokenSource? _cts;
+    private Icon? _iconeAtual;
+
+    public TrayApp()
+    {
+        _ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
+        _cfg = BotConfig.Load();
+        _estadoPath = Path.Combine(_cfg.PastaTrabalho, "estado.json");
+        _runner = new BotRunner(_cfg);
+
+        _form = new ProgressForm(_cfg);
+        _form.ExecutarClicado += (_, _) => ExecutarAgora();
+        _form.CancelarClicado += (_, _) => _cts?.Cancel();
+
+        _miExecutar = new ToolStripMenuItem("Executar agora", null, (_, _) => ExecutarAgora());
+        var menu = new ContextMenuStrip();
+        menu.Items.Add(new ToolStripMenuItem("Mostrar progresso", null, (_, _) => MostrarJanela()) { Font = new Font(menu.Font, FontStyle.Bold) });
+        menu.Items.Add(_miExecutar);
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("Configurar acesso ao THEx...", null, (_, _) => ConfigurarAcesso());
+        menu.Items.Add("Configurar envio ao WebSanma...", null, (_, _) => ConfigurarEnvio());
+        menu.Items.Add("Enviar dados pendentes agora", null, (_, _) => EnviarPendentes());
+        menu.Items.Add("Abrir pasta de dados", null, (_, _) => AbrirPasta(_cfg.PastaSaida));
+        menu.Items.Add("Abrir pasta de logs", null, (_, _) => AbrirPasta(_cfg.PastaLogs));
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("Sair", null, (_, _) => Sair());
+
+        _icon = new NotifyIcon { ContextMenuStrip = menu, Visible = true };
+        _icon.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) MostrarJanela(); };
+        _icon.BalloonTipClicked += (_, _) => MostrarJanela();
+
+        _runner.Mudou += s => _ui.Post(_ => AoMudar(s), null);
+        _runner.Log += l => _ui.Post(_ => _form.AdicionarLog(l), null);
+
+        AtualizarIcone(EstadoIcone.Parado, $"Robô THEx — próxima execução {ProximaExecucao():dd/MM HH:mm}");
+        _form.MostrarOcioso(ProximaExecucao(), (_cfg.UsaThex ? "TOTVS THEx" : $"Pasta local ({_cfg.PastaLocal})")
+            + (BotThex.Core.Envio.WebSanmaCredencial.Configurado ? " · Envio: WebSanma" : " · Envio: não configurado"));
+
+        _agendador = new System.Windows.Forms.Timer { Interval = 30_000 };
+        _agendador.Tick += (_, _) => VerificarAgenda();
+        _agendador.Start();
+
+        // Acompanha execuções feitas por outro processo (console / Agendador de Tarefas)
+        _monitor = new System.Windows.Forms.Timer { Interval = 1_000 };
+        _monitor.Tick += (_, _) => MonitorarExterno();
+        _monitor.Start();
+        MostrarUltimaExecucaoGravada();
+
+        if (_cfg.UsaThex && !CredentialStore.Exists())
+            _icon.ShowBalloonTip(8000, "Robô THEx", "Configure o usuário do THEx: clique com o botão direito no ícone > Configurar acesso.", ToolTipIcon.Warning);
+    }
+
+    // ---------- Agenda ----------
+
+    private DateTime ProximaExecucao()
+    {
+        var hoje = DateTime.Today.Add(_cfg.Horario.ToTimeSpan());
+        return UltimaExecucao() >= DateOnly.FromDateTime(DateTime.Today) || DateTime.Now > hoje.AddHours(12) ? hoje.AddDays(1) : hoje;
+    }
+
+    private void VerificarAgenda()
+    {
+        if (_runner.EmExecucao || _externoAtivo) return;
+        var agora = DateTime.Now;
+        var horarioHoje = DateTime.Today.Add(_cfg.Horario.ToTimeSpan());
+        // Roda se já passou do horário de hoje e ainda não rodou hoje (se o PC estava desligado, roda quando ligar — até 12h depois)
+        if (agora >= horarioHoje && agora < horarioHoje.AddHours(12) && UltimaExecucao() < DateOnly.FromDateTime(DateTime.Today))
+            ExecutarAgora();
+    }
+
+    private DateOnly UltimaExecucao()
+    {
+        try
+        {
+            if (File.Exists(_estadoPath))
+                return JsonSerializer.Deserialize<Estado>(File.ReadAllText(_estadoPath))?.UltimaExecucao ?? DateOnly.MinValue;
+        }
+        catch { }
+        return DateOnly.MinValue;
+    }
+
+    private void GravarUltimaExecucao()
+    {
+        try { File.WriteAllText(_estadoPath, JsonSerializer.Serialize(new Estado(DateOnly.FromDateTime(DateTime.Today)))); } catch { }
+    }
+
+    private sealed record Estado(DateOnly UltimaExecucao);
+
+    // ---------- Execução ----------
+
+    private async void ExecutarAgora()
+    {
+        if (_runner.EmExecucao || _externoAtivo) { MostrarJanela(); return; }
+        GravarUltimaExecucao();
+        _cts = new CancellationTokenSource();
+        _miExecutar.Enabled = false;
+        _form.LimparLog();
+        try
+        {
+            var snap = await Task.Run(() => _runner.ExecutarAsync(ct: _cts.Token));
+            var msg = snap.Falhas == 0
+                ? $"{snap.Realizados}/{snap.Total} relatórios realizados."
+                : $"{snap.Realizados}/{snap.Total} realizados · {snap.Falhas} não realizado(s): " +
+                  string.Join(", ", snap.Jobs.Where(j => j.Estado == EstadoJob.Falhou).Select(j => j.Nome));
+            _icon.ShowBalloonTip(8000, "Robô THEx — execução concluída", msg, snap.Falhas == 0 ? ToolTipIcon.Info : ToolTipIcon.Warning);
+        }
+        catch (Exception ex)
+        {
+            _form.AdicionarLog($"{DateTime.Now:HH:mm:ss} ERRO GERAL: {ex.Message}");
+            AtualizarIcone(EstadoIcone.Erro, "Robô THEx — erro na execução");
+            _icon.ShowBalloonTip(8000, "Robô THEx", $"Erro: {ex.Message}", ToolTipIcon.Error);
+        }
+        finally
+        {
+            _miExecutar.Enabled = true;
+            _cts.Dispose();
+            _cts = null;
+        }
+    }
+
+    private void AoMudar(RunSnapshot s)
+    {
+        _form.Atualizar(s, s.EmExecucao ? null : ProximaExecucao());
+        var atual = s.Jobs.FirstOrDefault(j => j.Estado == EstadoJob.Executando);
+        if (s.EmExecucao)
+            AtualizarIcone(EstadoIcone.Executando, $"Robô THEx — {s.Finalizados}/{s.Total}" + (atual is null ? "" : $" · {atual.Nome}"));
+        else if (s.Falhas > 0)
+            AtualizarIcone(EstadoIcone.Erro, $"Robô THEx — {s.Realizados}/{s.Total} ok, {s.Falhas} falha(s)");
+        else
+            AtualizarIcone(EstadoIcone.Ok, $"Robô THEx — {s.Realizados}/{s.Total} ok · próxima {ProximaExecucao():dd/MM HH:mm}");
+    }
+
+    // ---------- Execução de outro processo ----------
+
+    private void MonitorarExterno()
+    {
+        if (_runner.EmExecucao) return;
+        var p = ProgressoArquivo.Ler(_cfg);
+        if (p is null) return;
+        if (p.EmAndamentoExterno)
+        {
+            if (!_externoAtivo) { _externoAtivo = true; _miExecutar.Enabled = false; _externoUltimoLog = ""; }
+            AoMudar(p.Snapshot);
+            AtualizarLogExterno(p);
+        }
+        else if (_externoAtivo)
+        {
+            // Terminou (ou o processo foi encerrado): mostra o resultado final
+            _externoAtivo = false;
+            _miExecutar.Enabled = true;
+            AoMudar(p.Snapshot with { EmExecucao = false });
+            AtualizarLogExterno(p);
+        }
+    }
+
+    private void AtualizarLogExterno(Progresso p)
+    {
+        var assinatura = p.Log.Count + "|" + p.Log.LastOrDefault();
+        if (assinatura == _externoUltimoLog) return;
+        _externoUltimoLog = assinatura;
+        _form.DefinirLog(p.Log);
+    }
+
+    /// <summary>Ao abrir a bandeja, mostra o resultado da última execução (de qualquer processo).</summary>
+    private void MostrarUltimaExecucaoGravada()
+    {
+        var p = ProgressoArquivo.Ler(_cfg);
+        if (p is null || p.Snapshot.Total == 0 || p.EmAndamentoExterno) return;
+        AoMudar(p.Snapshot with { EmExecucao = false });
+        _form.DefinirLog(p.Log);
+    }
+
+    // ---------- Ações do menu ----------
+
+    private void MostrarJanela()
+    {
+        _form.Show();
+        if (_form.WindowState == FormWindowState.Minimized) _form.WindowState = FormWindowState.Normal;
+        _form.Activate();
+    }
+
+    private void ConfigurarAcesso()
+    {
+        using var f = new CredentialsForm();
+        f.ShowDialog();
+    }
+
+    private void ConfigurarEnvio()
+    {
+        using var f = new EnvioForm();
+        if (f.ShowDialog() == DialogResult.OK)
+            _form.AdicionarLog($"{DateTime.Now:HH:mm:ss} " + (BotThex.Core.Envio.WebSanmaCredencial.Configurado
+                ? "Envio ao WebSanma configurado." : "Envio ao WebSanma removido — dados só gravados no PC."));
+    }
+
+    private bool _enviandoPendentes;
+
+    private async void EnviarPendentes()
+    {
+        if (_runner.EmExecucao || _externoAtivo || _enviandoPendentes) { MostrarJanela(); return; }
+        if (!BotThex.Core.Envio.WebSanmaCredencial.Configurado) { ConfigurarEnvio(); return; }
+        _enviandoPendentes = true;
+        MostrarJanela();
+        void Log(string m) => _ui.Post(_ => _form.AdicionarLog($"{DateTime.Now:HH:mm:ss} {m}"), null);
+        try
+        {
+            var envio = new BotThex.Core.Envio.WebSanmaEnvio(_cfg, Log);
+            var qtd = envio.ListarPendentes().Count();
+            Log(qtd == 0 ? "Nenhum dado pendente de envio." : $"Enviando {qtd} arquivo(s) pendente(s)…");
+            if (qtd == 0) return;
+            var (ok, rej, fal) = await Task.Run(() => envio.EnviarPendentesAsync());
+            var msg = $"{ok} enviado(s)" + (fal > 0 ? $", {fal} ainda pendente(s)" : "") + (rej > 0 ? $", {rej} recusado(s)" : "");
+            Log("Envio de pendentes: " + msg + ".");
+            _icon.ShowBalloonTip(6000, "Robô THEx — envio ao WebSanma", msg, fal + rej == 0 ? ToolTipIcon.Info : ToolTipIcon.Warning);
+        }
+        catch (Exception ex) { Log($"Erro no envio: {ex.Message}"); }
+        finally { _enviandoPendentes = false; }
+    }
+
+    private static void AbrirPasta(string p)
+    {
+        Directory.CreateDirectory(p);
+        Process.Start(new ProcessStartInfo("explorer.exe", $"\"{p}\"") { UseShellExecute = true });
+    }
+
+    private void Sair()
+    {
+        if (_runner.EmExecucao &&
+            MessageBox.Show("Há uma execução em andamento. Sair mesmo assim?", "Robô THEx", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+            return;
+        _cts?.Cancel();
+        _agendador.Stop();
+        _icon.Visible = false;
+        _form.FecharDeVerdade();
+        ExitThread();
+    }
+
+    // ---------- Ícone ----------
+
+    private enum EstadoIcone { Parado, Executando, Ok, Erro }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool DestroyIcon(IntPtr handle);
+
+    private void AtualizarIcone(EstadoIcone estado, string tooltip)
+    {
+        var cor = estado switch
+        {
+            EstadoIcone.Executando => Color.FromArgb(37, 99, 235),
+            EstadoIcone.Ok => Color.FromArgb(22, 163, 74),
+            EstadoIcone.Erro => Color.FromArgb(220, 38, 38),
+            _ => Color.FromArgb(100, 116, 139),
+        };
+        using var bmp = new Bitmap(32, 32);
+        using (var g = Graphics.FromImage(bmp))
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+            using var b = new SolidBrush(cor);
+            g.FillEllipse(b, 1, 1, 30, 30);
+            using var fonte = new Font("Segoe UI", 15, FontStyle.Bold, GraphicsUnit.Pixel);
+            var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+            g.DrawString("T", fonte, Brushes.White, new RectangleF(0, 1, 32, 32), sf);
+        }
+        var hicon = bmp.GetHicon();
+        var novo = Icon.FromHandle(hicon);
+        _icon.Icon = novo;
+        _form.Icon = novo;
+        if (_iconeAtual is not null) { var antigo = _iconeAtual.Handle; _iconeAtual.Dispose(); DestroyIcon(antigo); }
+        _iconeAtual = novo;
+        _icon.Text = tooltip.Length > 127 ? tooltip[..127] : tooltip;
+    }
+}

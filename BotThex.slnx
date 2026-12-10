@@ -1,0 +1,7 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/BotThex.Cli/BotThex.Cli.csproj" />
+    <Project Path="src/BotThex.Core/BotThex.Core.csproj" />
+    <Project Path="src/BotThex.Tray/BotThex.Tray.csproj" />
+  </Folder>
+</Solution>

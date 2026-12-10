@@ -1,0 +1,194 @@
+﻿using BotThex.Core.Config;
+using BotThex.Core.Runner;
+
+namespace BotThex.Tray;
+
+/// <summary>Janela que mostra os passos: 1/13 ✔ Realizado, 2/13 ⟳ Executando, ...</summary>
+internal sealed class ProgressForm : Form
+{
+    private static readonly Color Verde = Color.FromArgb(21, 128, 61);
+    private static readonly Color Vermelho = Color.FromArgb(185, 28, 28);
+    private static readonly Color Azul = Color.FromArgb(29, 78, 216);
+    private static readonly Color Laranja = Color.FromArgb(194, 120, 3);
+    private static readonly Color Cinza = Color.FromArgb(100, 116, 139);
+
+    private readonly BotConfig _cfg;
+    private readonly Label _titulo = new() { AutoSize = true, Font = new Font("Segoe UI", 13f, FontStyle.Bold), Margin = new Padding(0, 0, 0, 2) };
+    private readonly Label _etapa = new() { AutoSize = true, ForeColor = Cinza, Margin = new Padding(0, 0, 0, 8) };
+    private readonly Label _contagem = new() { AutoSize = true, Font = new Font("Segoe UI", 13f, FontStyle.Bold), Anchor = AnchorStyles.Right, Margin = new Padding(12, 0, 0, 0) };
+    private readonly ProgressBar _barra = new() { Dock = DockStyle.Fill, Height = 10, Margin = new Padding(0, 0, 0, 8) };
+    private readonly ListView _lista = new()
+    {
+        Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, HeaderStyle = ColumnHeaderStyle.Nonclickable,
+        MultiSelect = false, BorderStyle = BorderStyle.FixedSingle, Font = new Font("Segoe UI", 10.5f),
+    };
+    private readonly TextBox _log = new()
+    {
+        Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, WordWrap = false,
+        Font = new Font("Consolas", 9f), BackColor = Color.FromArgb(248, 250, 252), BorderStyle = BorderStyle.FixedSingle,
+    };
+    private readonly Button _btExecutar = new() { Text = "▶  Executar agora", AutoSize = true, Padding = new Padding(8, 2, 8, 2) };
+    private readonly Button _btCancelar = new() { Text = "Cancelar", AutoSize = true, Enabled = false, Padding = new Padding(8, 2, 8, 2) };
+    private readonly Button _btPasta = new() { Text = "Abrir pasta de dados", AutoSize = true, Padding = new Padding(8, 2, 8, 2) };
+    private bool _fecharDeVerdade;
+
+    public event EventHandler? ExecutarClicado;
+    public event EventHandler? CancelarClicado;
+
+    public ProgressForm(BotConfig cfg)
+    {
+        _cfg = cfg;
+        Text = "Robô THEx";
+        Font = new Font("Segoe UI", 9.75f);
+        AutoScaleMode = AutoScaleMode.Dpi;
+        StartPosition = FormStartPosition.Manual;
+        Size = new Size(820, 600);
+        MinimumSize = new Size(480, 380);
+        BackColor = Color.White;
+        ShowInTaskbar = true;
+        PosicionarPertoDoRelogio();
+
+        _lista.Columns.Add("#", 64);
+        _lista.Columns.Add("Relatório", 190);
+        _lista.Columns.Add("Status", 190);
+        _lista.Columns.Add("Detalhe", 300);
+        _lista.Resize += (_, _) => AjustarColunas();
+
+        var cabecalho = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, Padding = new Padding(0) };
+        cabecalho.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        cabecalho.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        var textos = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false, Dock = DockStyle.Fill, Margin = new Padding(0) };
+        textos.Controls.Add(_titulo);
+        textos.Controls.Add(_etapa);
+        cabecalho.Controls.Add(textos, 0, 0);
+        cabecalho.Controls.Add(_contagem, 1, 0);
+        cabecalho.Controls.Add(_barra, 0, 1);
+        cabecalho.SetColumnSpan(_barra, 2);
+
+        var botoes = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, FlowDirection = FlowDirection.LeftToRight, Padding = new Padding(0, 8, 0, 0), WrapContents = true };
+        botoes.Controls.AddRange(new Control[] { _btExecutar, _btCancelar, _btPasta });
+        _btExecutar.Click += (s, e) => ExecutarClicado?.Invoke(this, e);
+        _btCancelar.Click += (s, e) => CancelarClicado?.Invoke(this, e);
+        _btPasta.Click += (_, _) => System.Diagnostics.Process.Start("explorer.exe", $"\"{_cfg.PastaSaida}\"");
+
+        var split = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal, SplitterWidth = 6, FixedPanel = FixedPanel.Panel2 };
+        split.Panel1.Controls.Add(_lista);
+        var logBox = new GroupBox { Text = "Registro", Dock = DockStyle.Fill, Padding = new Padding(6) };
+        logBox.Controls.Add(_log);
+        split.Panel2.Controls.Add(logBox);
+
+        var raiz = new Panel { Dock = DockStyle.Fill, Padding = new Padding(16, 12, 16, 12) };
+        raiz.Controls.Add(split);
+        raiz.Controls.Add(botoes);
+        raiz.Controls.Add(cabecalho);
+        Controls.Add(raiz);
+
+        Load += (_, _) => { split.SplitterDistance = Math.Max(120, split.Height - 170); AjustarColunas(); };
+    }
+
+    private void PosicionarPertoDoRelogio()
+    {
+        var area = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1280, 800);
+        Location = new Point(Math.Max(area.Left, area.Right - Width - 12), Math.Max(area.Top, area.Bottom - Height - 12));
+    }
+
+    private void AjustarColunas()
+    {
+        if (_lista.Columns.Count < 4) return;
+        var resto = _lista.ClientSize.Width - _lista.Columns[0].Width - _lista.Columns[1].Width - _lista.Columns[2].Width;
+        _lista.Columns[3].Width = Math.Max(120, resto);
+    }
+
+    public void MostrarOcioso(DateTime proxima, string fonte)
+    {
+        var ativos = _cfg.Relatorios.Where(r => r.Ativo).ToList();
+        _titulo.Text = "Robô THEx — aguardando";
+        _etapa.Text = $"Próxima execução: {proxima:dd/MM/yyyy HH:mm} · Fonte: {fonte}";
+        _contagem.Text = $"0/{ativos.Count}";
+        _barra.Maximum = Math.Max(1, ativos.Count);
+        _barra.Value = 0;
+        _lista.BeginUpdate();
+        _lista.Items.Clear();
+        for (var i = 0; i < ativos.Count; i++)
+        {
+            var it = new ListViewItem(new[] { $"{i + 1}/{ativos.Count}", ativos[i].Nome, "⏳ Aguardando", string.Join(", ", ativos[i].Setores) }) { ForeColor = Cinza };
+            _lista.Items.Add(it);
+        }
+        _lista.EndUpdate();
+    }
+
+    public void Atualizar(RunSnapshot s, DateTime? proxima)
+    {
+        _titulo.Text = s.EmExecucao
+            ? $"Executando — dados de {s.DataReferencia:dd/MM/yyyy}"
+            : $"{s.Etapa} — dados de {s.DataReferencia:dd/MM/yyyy}";
+        _etapa.Text = s.EmExecucao
+            ? $"Início {s.Inicio:HH:mm:ss} · Agora: {s.Etapa}"
+            : $"Executado em {s.Inicio:dd/MM HH:mm} · {s.Realizados} realizado(s), {s.Falhas} não realizado(s)"
+              + (proxima is null ? "" : $" · Próxima: {proxima:dd/MM HH:mm}");
+        _contagem.Text = $"{s.Finalizados}/{s.Total}";
+        _contagem.ForeColor = s.Falhas > 0 ? Vermelho : s.EmExecucao ? Azul : Verde;
+        _barra.Maximum = Math.Max(1, s.Total);
+        _barra.Value = Math.Min(_barra.Maximum, s.Finalizados);
+        _btExecutar.Enabled = !s.EmExecucao;
+        _btCancelar.Enabled = s.EmExecucao;
+
+        _lista.BeginUpdate();
+        while (_lista.Items.Count < s.Jobs.Count) _lista.Items.Add(new ListViewItem(new[] { "", "", "", "" }));
+        while (_lista.Items.Count > s.Jobs.Count) _lista.Items.RemoveAt(_lista.Items.Count - 1);
+        for (var i = 0; i < s.Jobs.Count; i++)
+        {
+            var j = s.Jobs[i];
+            var (status, cor) = j.Estado switch
+            {
+                EstadoJob.Realizado => ("✔ Realizado", Verde),
+                EstadoJob.Falhou => ("✖ Não realizado", Vermelho),
+                EstadoJob.Executando => ($"⟳ Executando ({j.Tentativa}/{j.MaxTentativas})" + (j.Rodada > 1 ? $" · {j.Rodada}ª rodada" : ""), Azul),
+                EstadoJob.Reenfileirado => ("↻ No fim da fila", Laranja),
+                _ => ("⏳ Aguardando", Cinza),
+            };
+            var it = _lista.Items[i];
+            it.SubItems[0].Text = $"{j.Ordem}/{s.Total}";
+            it.SubItems[1].Text = j.Nome;
+            it.SubItems[2].Text = status;
+            it.SubItems[3].Text = j.Fim is null ? j.Detalhe : $"{j.Fim:HH:mm:ss} · {j.Detalhe}";
+            it.ForeColor = cor;
+            it.Font = j.Estado == EstadoJob.Executando ? new Font(_lista.Font, FontStyle.Bold) : _lista.Font;
+        }
+        _lista.EndUpdate();
+    }
+
+    public void AdicionarLog(string linha)
+    {
+        if (_log.TextLength > 200_000) _log.Clear();
+        _log.AppendText(linha + Environment.NewLine);
+    }
+
+    public void LimparLog() => _log.Clear();
+
+    /// <summary>Substitui o registro inteiro (execução de outro processo, lida do progresso.json).</summary>
+    public void DefinirLog(IReadOnlyList<string> linhas)
+    {
+        _log.Text = string.Join(Environment.NewLine, linhas) + (linhas.Count > 0 ? Environment.NewLine : "");
+        _log.SelectionStart = _log.TextLength;
+        _log.ScrollToCaret();
+    }
+
+    public void FecharDeVerdade()
+    {
+        _fecharDeVerdade = true;
+        Close();
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        // O X só esconde: o robô continua na bandeja
+        if (!_fecharDeVerdade && e.CloseReason == CloseReason.UserClosing)
+        {
+            e.Cancel = true;
+            Hide();
+            return;
+        }
+        base.OnFormClosing(e);
+    }
+}

@@ -1,0 +1,20 @@
+# Build
+bin/
+obj/
+.vs/
+*.user
+publish/
+
+# NUNCA versionar relatórios do THEx (contêm dados de hóspedes)
+*.pdf
+*.xls
+*.xlsx
+*.csv
+saida/
+downloads/
+logs/
+estado.json
+
+# Overrides locais
+config/appsettings.Local.json
+brutos/

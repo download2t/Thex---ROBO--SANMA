@@ -1,0 +1,66 @@
+﻿# Robô THEx → WebSanma
+
+Programa Windows (bandeja) que entra no TOTVS THEx PMS como uma pessoa, baixa os relatórios diários,
+extrai os dados e (fase seguinte) envia para a API do WebSanma. Roda separado do WebSanma.
+
+## Estrutura
+
+```
+config/appsettings.json        Configuração (SEM senhas)
+src/BotThex.Core/              Lógica: fila, tentativas, leitores de relatório, navegação THEx
+  Config/                      BotConfig + CredentialStore (Gerenciador de Credenciais do Windows)
+  Pdf/PdfLayout.cs             Leitura de PDF por coordenadas (palavras → linhas → colunas)
+  Reports/<Relatorio>/         Um leitor (parser) + modelos por relatório
+  Sources/                     De onde vêm os arquivos: PastaLocal (teste) ou ThexSource (Playwright/Edge)
+  Runner/BotRunner.cs          Fila: N tentativas por relatório; se falhar vai pro fim da fila
+  Output/JsonOutput.cs         Grava JSON em {PastaTrabalho}/saida/{data}/{relatorio}.json
+src/BotThex.Tray/              App de bandeja (janela de passos, agenda diária, credenciais)
+src/BotThex.Cli/               Linha de comando (testar leitor, rodar em servidor)
+```
+
+## Modos (`Fonte` no appsettings)
+
+- `PastaLocal` — lê arquivos já exportados em `PastaLocal` (padrão `D:\tmp\thex`). Nunca apaga o arquivo.
+- `Thex` — abre o Edge, faz login e baixa. O arquivo baixado é apagado depois de lido.
+
+## Comandos
+
+```powershell
+dotnet build BotThex.slnx
+dotnet run --project src/BotThex.Tray                                   # bandeja
+dotnet run --project src/BotThex.Cli -- parse rds "D:\tmp\thex\RDS.pdf"  # testa o leitor
+dotnet run --project src/BotThex.Cli -- run                              # executa a fila no console
+dotnet run --project src/BotThex.Cli -- credenciais                      # grava usuário/senha do robô
+```
+
+## Dados enviados ao WebSanma
+
+Formato, campos e regras de envio: [CONTRATO-DADOS.md](CONTRATO-DADOS.md).
+
+- Configurar: bandeja > **Configurar envio ao WebSanma...** (endereço + chave, botão Testar conexão) ou `BotThex.Cli envio-config`.
+- A cada execução o robô envia cada relatório logo depois de gravar. WebSanma fora do ar → fica pendente e é reenviado na próxima execução (até 7 dias), ou na hora por **Enviar dados pendentes agora** / `BotThex.Cli enviar`.
+- Controle por arquivo: `saida\<data>\<relatorio>.envio.json` (enviado / pendente / recusado).
+
+## Status dos relatórios
+
+| Relatório | Onde no THEx | Navegação | Leitor |
+|---|---|---|---|
+| RDS | Relatórios > Resumo Diário de Situação | ✔ | ✔ |
+| Exercício diário | Relatórios > Resumo de Exercício Diário | ✔ | ✔ |
+| Estornos e descontos | Relatórios > Estornos e Descontos | ✔ | ✔ |
+| PDVs | Relatórios > Borderô | ✔ | ✔ |
+| Mudanças de UH | Relatórios > Mudança de UH | ✔ | ✔ |
+| Analítico de notas | Relatórios > Analítico de Notas | ✔ | ✔ |
+| Contas avulsas / pendentes / contingência | Relatórios > Saldo das Contas (3 filtros) | ✔ | ✔ |
+| Governança | Relatórios > Governança | ✔ | ✔ |
+| Notas emitidas | Listas Interativas > Notas | ✔ | ✔ |
+| Caixa | Listas Interativas > Borderô (só pagamentos) | ✔ | ✔ |
+| NFS-e emitidas | Portal da Prefeitura (fora do THEx) | — | — |
+
+Teste guardando os PDFs baixados (dados de hóspedes — apagar depois): `dotnet run --project src/BotThex.Cli -- run [ids] --manter` → `work\brutos`.
+
+## Segurança
+
+- Senha do THEx: só no Gerenciador de Credenciais do Windows (alvo `BotThex:THEx`), por usuário do Windows.
+  Em produção, grave as credenciais logado com a mesma conta que roda o robô.
+- `.gitignore` bloqueia `*.pdf`, `*.xls*`, `*.csv`, `saida/`, `logs/`. Prints de falha ficam em `logs/` e são apagados após `DiasManterLogs`.
