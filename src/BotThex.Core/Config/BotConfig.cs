@@ -51,12 +51,21 @@ public sealed class BotConfig
     {
         path ??= Path.Combine(AppContext.BaseDirectory, "appsettings.json");
         var opts = new JsonSerializerOptions { PropertyNameCaseInsensitive = true, ReadCommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true };
-        var cfg = JsonSerializer.Deserialize<BotConfig>(File.ReadAllText(path), opts) ?? new BotConfig();
+        var docOpts = new System.Text.Json.Nodes.JsonNodeOptions { PropertyNameCaseInsensitive = true };
+        var parse = new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true };
+        var raiz = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path), docOpts, parse)!.AsObject();
 
-        // Override local opcional (não versionado), mesmo formato
+        // Override local opcional (não versionado): só as chaves presentes substituem as do appsettings.json
+        // (o instalador grava aqui as pastas do computador; atualizar o programa não apaga)
         var local = Path.Combine(Path.GetDirectoryName(path)!, "appsettings.Local.json");
         if (File.Exists(local))
-            cfg = JsonSerializer.Deserialize<BotConfig>(File.ReadAllText(local), opts) ?? cfg;
+            foreach (var (k, v) in System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(local), docOpts, parse)!.AsObject().ToList())
+                raiz[k] = v?.DeepClone();
+
+        var cfg = raiz.Deserialize<BotConfig>(opts) ?? new BotConfig();
+        // Permite %LOCALAPPDATA% etc. nas pastas
+        cfg.PastaTrabalho = Environment.ExpandEnvironmentVariables(cfg.PastaTrabalho);
+        cfg.PastaLocal = Environment.ExpandEnvironmentVariables(cfg.PastaLocal);
 
         foreach (var d in new[] { cfg.PastaTrabalho, cfg.PastaDownloads, cfg.PastaSaida, cfg.PastaLogs })
             Directory.CreateDirectory(d);

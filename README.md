@@ -64,3 +64,22 @@ Teste guardando os PDFs baixados (dados de hóspedes — apagar depois): `dotnet
 - Senha do THEx: só no Gerenciador de Credenciais do Windows (alvo `BotThex:THEx`), por usuário do Windows.
   Em produção, grave as credenciais logado com a mesma conta que roda o robô.
 - `.gitignore` bloqueia `*.pdf`, `*.xls*`, `*.csv`, `saida/`, `logs/`. Prints de falha ficam em `logs/` e são apagados após `DiasManterLogs`.
+
+## Instalar no servidor
+
+Gerar o instalador (na máquina de desenvolvimento):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File instalador\Gerar-Instalador.ps1
+```
+
+Sai em `publish\`: `BotThex-Setup.exe` (um arquivo só) e `BotThex-Instalador.zip` (alternativa: extrair e rodar `Instalar.cmd`). Já leva o .NET; o servidor só precisa do Microsoft Edge.
+
+No servidor, **logado com o usuário que vai ficar com a sessão aberta**:
+
+1. Rodar `BotThex-Setup.exe` (não precisa de administrador). Instala em `%LOCALAPPDATA%\Programs\BotThex`, dados em `%LOCALAPPDATA%\BotThex\dados`, atalho no Menu Iniciar e na inicialização do Windows.
+2. Bandeja > **Configurar acesso ao THEx...** e **Configurar envio ao WebSanma...** (as credenciais são por usuário do Windows).
+3. Bandeja > **Executar agora** para o primeiro teste.
+4. Sair da Área de Trabalho Remota pelo **X (desconectar)**, nunca por "Sair". O robô agenda pela bandeja, então precisa da sessão aberta.
+
+Atualizar: rodar o instalador novo por cima (mantém dados, credenciais e `appsettings.Local.json`). Desinstalar: "Aplicativos instalados" > Robô THEx.
