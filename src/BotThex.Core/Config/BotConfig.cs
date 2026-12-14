@@ -18,6 +18,8 @@ public sealed class BotConfig
     public string PastaLocal { get; set; } = @"D:\tmp\thex";
     public string PastaTrabalho { get; set; } = @"D:\tmp\thex\work";
 
+    /// <summary>Liga/desliga a execução diária automática da bandeja (manual continua disponível).</summary>
+    public bool ModoAutomatico { get; set; } = true;
     public string HorarioExecucao { get; set; } = "06:00";
     public int DiasAtras { get; set; } = 1;
     public int TentativasPorRelatorio { get; set; } = 3;
@@ -46,6 +48,27 @@ public sealed class BotConfig
     public string PastaLogs => Path.Combine(PastaTrabalho, "logs");
 
     public TimeOnly Horario => TimeOnly.TryParse(HorarioExecucao, out var t) ? t : new TimeOnly(6, 0);
+
+    /// <summary>Arquivo onde a bandeja grava o que o usuário muda (sobrepõe o appsettings.json; atualizar o programa não apaga).</summary>
+    public static string ArquivoLocal => Path.Combine(AppContext.BaseDirectory, "appsettings.Local.json");
+
+    /// <summary>Grava as configurações editáveis pela bandeja no appsettings.Local.json, mantendo as outras chaves dele.</summary>
+    public void SalvarPreferencias()
+    {
+        var parse = new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true };
+        var raiz = File.Exists(ArquivoLocal)
+            ? System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(ArquivoLocal), null, parse)!.AsObject()
+            : new System.Text.Json.Nodes.JsonObject();
+        raiz["ModoAutomatico"] = ModoAutomatico;
+        raiz["HorarioExecucao"] = Horario.ToString("HH:mm");
+        raiz["DiasAtras"] = DiasAtras;
+        raiz["EnviarAoWebSanma"] = EnviarAoWebSanma;
+        raiz["TentativasPorRelatorio"] = TentativasPorRelatorio;
+        raiz["Relatorios"] = JsonSerializer.SerializeToNode(Relatorios);
+        var tmp = ArquivoLocal + ".tmp";
+        File.WriteAllText(tmp, raiz.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
+        File.Move(tmp, ArquivoLocal, overwrite: true);
+    }
 
     public static BotConfig Load(string? path = null)
     {

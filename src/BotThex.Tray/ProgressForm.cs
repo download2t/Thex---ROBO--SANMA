@@ -30,10 +30,14 @@ internal sealed class ProgressForm : Form
     private readonly Button _btExecutar = new() { Text = "▶  Executar agora", AutoSize = true, Padding = new Padding(8, 2, 8, 2) };
     private readonly Button _btCancelar = new() { Text = "Cancelar", AutoSize = true, Enabled = false, Padding = new Padding(8, 2, 8, 2) };
     private readonly Button _btPasta = new() { Text = "Abrir pasta de dados", AutoSize = true, Padding = new Padding(8, 2, 8, 2) };
+    private readonly Button _btManual = new() { Text = "Executar / enviar manualmente...", AutoSize = true, Padding = new Padding(8, 2, 8, 2) };
+    private readonly Button _btConfig = new() { Text = "Configurações...", AutoSize = true, Padding = new Padding(8, 2, 8, 2) };
     private bool _fecharDeVerdade;
 
     public event EventHandler? ExecutarClicado;
     public event EventHandler? CancelarClicado;
+    public event EventHandler? ManualClicado;
+    public event EventHandler? ConfigClicado;
 
     public ProgressForm(BotConfig cfg)
     {
@@ -66,7 +70,9 @@ internal sealed class ProgressForm : Form
         cabecalho.SetColumnSpan(_barra, 2);
 
         var botoes = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, FlowDirection = FlowDirection.LeftToRight, Padding = new Padding(0, 8, 0, 0), WrapContents = true };
-        botoes.Controls.AddRange(new Control[] { _btExecutar, _btCancelar, _btPasta });
+        botoes.Controls.AddRange(new Control[] { _btExecutar, _btManual, _btCancelar, _btConfig, _btPasta });
+        _btManual.Click += (s, e) => ManualClicado?.Invoke(this, e);
+        _btConfig.Click += (s, e) => ConfigClicado?.Invoke(this, e);
         _btExecutar.Click += (s, e) => ExecutarClicado?.Invoke(this, e);
         _btCancelar.Click += (s, e) => CancelarClicado?.Invoke(this, e);
         _btPasta.Click += (_, _) => System.Diagnostics.Process.Start("explorer.exe", $"\"{_cfg.PastaSaida}\"");
@@ -99,11 +105,12 @@ internal sealed class ProgressForm : Form
         _lista.Columns[3].Width = Math.Max(120, resto);
     }
 
-    public void MostrarOcioso(DateTime proxima, string fonte)
+    public void MostrarOcioso(DateTime? proxima, string fonte)
     {
         var ativos = _cfg.Relatorios.Where(r => r.Ativo).ToList();
-        _titulo.Text = "Robô THEx — aguardando";
-        _etapa.Text = $"Próxima execução: {proxima:dd/MM/yyyy HH:mm} · Fonte: {fonte}";
+        _titulo.Text = proxima is null ? "Robô THEx — automático desligado" : "Robô THEx — aguardando";
+        _etapa.Text = (proxima is null ? "Só executa quando você mandar" : $"Próxima execução: {proxima:dd/MM/yyyy HH:mm} (dados de {proxima.Value.AddDays(-_cfg.DiasAtras):dd/MM})")
+                      + $" · Fonte: {fonte}";
         _contagem.Text = $"0/{ativos.Count}";
         _barra.Maximum = Math.Max(1, ativos.Count);
         _barra.Value = 0;
@@ -125,12 +132,12 @@ internal sealed class ProgressForm : Form
         _etapa.Text = s.EmExecucao
             ? $"Início {s.Inicio:HH:mm:ss} · Agora: {s.Etapa}"
             : $"Executado em {s.Inicio:dd/MM HH:mm} · {s.Realizados} realizado(s), {s.Falhas} não realizado(s)"
-              + (proxima is null ? "" : $" · Próxima: {proxima:dd/MM HH:mm}");
+              + (proxima is null ? (_cfg.ModoAutomatico ? "" : " · Automático desligado") : $" · Próxima: {proxima:dd/MM HH:mm}");
         _contagem.Text = $"{s.Finalizados}/{s.Total}";
         _contagem.ForeColor = s.Falhas > 0 ? Vermelho : s.EmExecucao ? Azul : Verde;
         _barra.Maximum = Math.Max(1, s.Total);
         _barra.Value = Math.Min(_barra.Maximum, s.Finalizados);
-        _btExecutar.Enabled = !s.EmExecucao;
+        _btExecutar.Enabled = _btManual.Enabled = _btConfig.Enabled = !s.EmExecucao;
         _btCancelar.Enabled = s.EmExecucao;
 
         _lista.BeginUpdate();

@@ -20,6 +20,8 @@ internal sealed class TrayApp : ApplicationContext
     private readonly SynchronizationContext _ui;
     private readonly string _estadoPath;
     private readonly ToolStripMenuItem _miExecutar;
+    private readonly ToolStripMenuItem _miManual;
+    private readonly ToolStripMenuItem _miAuto;
     private CancellationTokenSource? _cts;
     private Icon? _iconeAtual;
 
@@ -33,12 +35,19 @@ internal sealed class TrayApp : ApplicationContext
         _form = new ProgressForm(_cfg);
         _form.ExecutarClicado += (_, _) => ExecutarAgora();
         _form.CancelarClicado += (_, _) => _cts?.Cancel();
+        _form.ManualClicado += (_, _) => ExecucaoManual();
+        _form.ConfigClicado += (_, _) => Configuracoes();
 
         _miExecutar = new ToolStripMenuItem("Executar agora", null, (_, _) => ExecutarAgora());
+        _miManual = new ToolStripMenuItem("Executar / enviar manualmente...", null, (_, _) => ExecucaoManual());
+        _miAuto = new ToolStripMenuItem("Execução automática", null, (_, _) => AlternarAutomatico()) { Checked = _cfg.ModoAutomatico };
         var menu = new ContextMenuStrip();
         menu.Items.Add(new ToolStripMenuItem("Mostrar progresso", null, (_, _) => MostrarJanela()) { Font = new Font(menu.Font, FontStyle.Bold) });
         menu.Items.Add(_miExecutar);
+        menu.Items.Add(_miManual);
+        menu.Items.Add(_miAuto);
         menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("Configurações...", null, (_, _) => Configuracoes());
         menu.Items.Add("Configurar acesso ao THEx...", null, (_, _) => ConfigurarAcesso());
         menu.Items.Add("Configurar envio ao WebSanma...", null, (_, _) => ConfigurarEnvio());
         menu.Items.Add("Enviar dados pendentes agora", null, (_, _) => EnviarPendentes());
@@ -54,9 +63,7 @@ internal sealed class TrayApp : ApplicationContext
         _runner.Mudou += s => _ui.Post(_ => AoMudar(s), null);
         _runner.Log += l => _ui.Post(_ => _form.AdicionarLog(l), null);
 
-        AtualizarIcone(EstadoIcone.Parado, $"Robô THEx — próxima execução {ProximaExecucao():dd/MM HH:mm}");
-        _form.MostrarOcioso(ProximaExecucao(), (_cfg.UsaThex ? "TOTVS THEx" : $"Pasta local ({_cfg.PastaLocal})")
-            + (BotThex.Core.Envio.WebSanmaCredencial.Configurado ? " · Envio: WebSanma" : " · Envio: não configurado"));
+        MostrarOcioso();
 
         _agendador = new System.Windows.Forms.Timer { Interval = 30_000 };
         _agendador.Tick += (_, _) => VerificarAgenda();
@@ -74,15 +81,28 @@ internal sealed class TrayApp : ApplicationContext
 
     // ---------- Agenda ----------
 
-    private DateTime ProximaExecucao()
+    private void MostrarOcioso()
     {
+        AtualizarIcone(EstadoIcone.Parado, _cfg.ModoAutomatico ? $"Robô THEx — próxima execução {ProximaExecucao():dd/MM HH:mm}" : "Robô THEx — automático desligado");
+        _form.MostrarOcioso(ProximaExecucao(), (_cfg.UsaThex ? "TOTVS THEx" : $"Pasta local ({_cfg.PastaLocal})")
+            + (!BotThex.Core.Envio.WebSanmaCredencial.Configurado ? " · Envio: não configurado"
+               : _cfg.EnviarAoWebSanma ? " · Envio: WebSanma (automático)" : " · Envio: WebSanma (manual)"));
+    }
+
+    private string TextoAgenda() => _cfg.ModoAutomatico
+        ? $"Automático: todo dia às {_cfg.HorarioExecucao}, dados de {_cfg.DiasAtras} dia(s) antes."
+        : "Automático desligado.";
+
+    private DateTime? ProximaExecucao()
+    {
+        if (!_cfg.ModoAutomatico) return null;
         var hoje = DateTime.Today.Add(_cfg.Horario.ToTimeSpan());
         return UltimaExecucao() >= DateOnly.FromDateTime(DateTime.Today) || DateTime.Now > hoje.AddHours(12) ? hoje.AddDays(1) : hoje;
     }
 
     private void VerificarAgenda()
     {
-        if (_runner.EmExecucao || _externoAtivo) return;
+        if (_runner.EmExecucao || _externoAtivo || _ocupado || !_cfg.ModoAutomatico) return;
         var agora = DateTime.Now;
         var horarioHoje = DateTime.Today.Add(_cfg.Horario.ToTimeSpan());
         // Roda se já passou do horário de hoje e ainda não rodou hoje (se o PC estava desligado, roda quando ligar — até 12h depois)
@@ -110,21 +130,49 @@ internal sealed class TrayApp : ApplicationContext
 
     // ---------- Execução ----------
 
-    private async void ExecutarAgora()
+    /// <summary>Execução padrão (agenda ou "Executar agora"): relatórios ativos, dados de hoje − DiasAtras.</summary>
+    private void ExecutarAgora()
     {
-        if (_runner.EmExecucao || _externoAtivo) { MostrarJanela(); return; }
+        if (Ocupado()) return;
         GravarUltimaExecucao();
+        Executar([new OpcoesExecucao()]);
+    }
+
+    private bool _ocupado;
+
+    private bool Ocupado()
+    {
+        if (!_runner.EmExecucao && !_externoAtivo && !_ocupado && !_enviandoPendentes) return false;
+        MostrarJanela();
+        return true;
+    }
+
+    /// <summary>Roda uma ou mais execuções em sequência (várias datas = uma por dia).</summary>
+    private async void Executar(IReadOnlyList<OpcoesExecucao> execucoes)
+    {
+        _ocupado = true;
         _cts = new CancellationTokenSource();
-        _miExecutar.Enabled = false;
+        _miExecutar.Enabled = _miManual.Enabled = false;
         _form.LimparLog();
         try
         {
-            var snap = await Task.Run(() => _runner.ExecutarAsync(ct: _cts.Token));
-            var msg = snap.Falhas == 0
-                ? $"{snap.Realizados}/{snap.Total} relatórios realizados."
-                : $"{snap.Realizados}/{snap.Total} realizados · {snap.Falhas} não realizado(s): " +
-                  string.Join(", ", snap.Jobs.Where(j => j.Estado == EstadoJob.Falhou).Select(j => j.Nome));
-            _icon.ShowBalloonTip(8000, "Robô THEx — execução concluída", msg, snap.Falhas == 0 ? ToolTipIcon.Info : ToolTipIcon.Warning);
+            int ok = 0, total = 0;
+            var falhas = new List<string>();
+            foreach (var op in execucoes)
+            {
+                _cts.Token.ThrowIfCancellationRequested();
+                var snap = await Task.Run(() => _runner.ExecutarAsync(op, _cts.Token));
+                ok += snap.Realizados; total += snap.Total;
+                falhas.AddRange(snap.Jobs.Where(j => j.Estado == EstadoJob.Falhou).Select(j => execucoes.Count > 1 ? $"{j.Nome} ({snap.DataReferencia:dd/MM})" : j.Nome));
+            }
+            var msg = falhas.Count == 0
+                ? $"{ok}/{total} relatórios realizados."
+                : $"{ok}/{total} realizados · {falhas.Count} não realizado(s): " + string.Join(", ", falhas);
+            _icon.ShowBalloonTip(8000, "Robô THEx — execução concluída", msg, falhas.Count == 0 ? ToolTipIcon.Info : ToolTipIcon.Warning);
+        }
+        catch (OperationCanceledException)
+        {
+            _form.AdicionarLog($"{DateTime.Now:HH:mm:ss} Execução cancelada.");
         }
         catch (Exception ex)
         {
@@ -134,10 +182,72 @@ internal sealed class TrayApp : ApplicationContext
         }
         finally
         {
-            _miExecutar.Enabled = true;
+            _miExecutar.Enabled = _miManual.Enabled = true;
             _cts.Dispose();
             _cts = null;
+            _ocupado = false;
         }
+    }
+
+    // ---------- Manual e configurações ----------
+
+    private void ExecucaoManual()
+    {
+        if (Ocupado()) return;
+        using var f = new ExecucaoManualForm(_cfg, BotThex.Core.Envio.WebSanmaCredencial.Configurado);
+        if (f.ShowDialog() != DialogResult.OK) return;
+        var datas = Enumerable.Range(0, f.Ate.DayNumber - f.De.DayNumber + 1).Select(i => f.De.AddDays(i)).ToList();
+        MostrarJanela();
+        if (f.Acao == AcaoManual.SoEnviar) { EnviarDatas(datas, f.Relatorios); return; }
+        Executar(datas.Select(d => new OpcoesExecucao(d, f.Relatorios, f.Acao == AcaoManual.BaixarEEnviar)).ToList());
+    }
+
+    private async void EnviarDatas(IReadOnlyList<DateOnly> datas, IReadOnlyList<string> relatorios)
+    {
+        _enviandoPendentes = true;
+        _miExecutar.Enabled = _miManual.Enabled = false;
+        void Log(string m) => _ui.Post(_ => _form.AdicionarLog($"{DateTime.Now:HH:mm:ss} {m}"), null);
+        try
+        {
+            var envio = new BotThex.Core.Envio.WebSanmaEnvio(_cfg, Log);
+            var arquivos = datas.SelectMany(d => envio.ListarDaData(d, relatorios)).ToList();
+            var periodo = datas.Count == 1 ? $"{datas[0]:dd/MM/yyyy}" : $"{datas[0]:dd/MM} a {datas[^1]:dd/MM/yyyy}";
+            if (arquivos.Count == 0)
+            {
+                Log($"Nada baixado para {periodo} nesses relatórios — use \"Só baixar\" ou \"Baixar e enviar\" primeiro.");
+                return;
+            }
+            var faltando = datas.SelectMany(d => relatorios.Where(r => !envio.ListarDaData(d, [r]).Any()).Select(r => $"{r} ({d:dd/MM})")).ToList();
+            if (faltando.Count > 0) Log($"Sem dados baixados (não serão enviados): {string.Join(", ", faltando)}");
+            Log($"Enviando {arquivos.Count} arquivo(s) de {periodo}…");
+            var (ok, rej, fal) = await Task.Run(() => envio.EnviarListaAsync(arquivos));
+            var msg = $"{ok} enviado(s)" + (fal > 0 ? $", {fal} pendente(s)" : "") + (rej > 0 ? $", {rej} recusado(s)" : "");
+            Log("Envio manual: " + msg + ".");
+            _icon.ShowBalloonTip(6000, "Robô THEx — envio ao WebSanma", msg, fal + rej == 0 ? ToolTipIcon.Info : ToolTipIcon.Warning);
+        }
+        catch (Exception ex) { Log($"Erro no envio: {ex.Message}"); }
+        finally { _enviandoPendentes = false; _miExecutar.Enabled = _miManual.Enabled = true; }
+    }
+
+    private void Configuracoes()
+    {
+        if (Ocupado()) return;
+        using var f = new ConfiguracoesForm(_cfg);
+        if (f.ShowDialog() != DialogResult.OK) return;
+        _miAuto.Checked = _cfg.ModoAutomatico;
+        MostrarOcioso();
+        _form.AdicionarLog($"{DateTime.Now:HH:mm:ss} Configurações salvas. {TextoAgenda()} Envio {(_cfg.EnviarAoWebSanma ? "automático" : "manual")}. {_cfg.Relatorios.Count(r => r.Ativo)} relatório(s).");
+    }
+
+    private void AlternarAutomatico()
+    {
+        _cfg.ModoAutomatico = !_cfg.ModoAutomatico;
+        try { _cfg.SalvarPreferencias(); }
+        catch (Exception ex) { _cfg.ModoAutomatico = !_cfg.ModoAutomatico; MessageBox.Show($"Não consegui gravar: {ex.Message}", "Robô THEx"); return; }
+        _miAuto.Checked = _cfg.ModoAutomatico;
+        if (!_runner.EmExecucao && !_externoAtivo) MostrarOcioso();
+        _form.AdicionarLog($"{DateTime.Now:HH:mm:ss} {TextoAgenda()}");
+        _icon.ShowBalloonTip(4000, "Robô THEx", TextoAgenda(), ToolTipIcon.Info);
     }
 
     private void AoMudar(RunSnapshot s)
@@ -161,7 +271,7 @@ internal sealed class TrayApp : ApplicationContext
         if (p is null) return;
         if (p.EmAndamentoExterno)
         {
-            if (!_externoAtivo) { _externoAtivo = true; _miExecutar.Enabled = false; _externoUltimoLog = ""; }
+            if (!_externoAtivo) { _externoAtivo = true; _miExecutar.Enabled = _miManual.Enabled = false; _externoUltimoLog = ""; }
             AoMudar(p.Snapshot);
             AtualizarLogExterno(p);
         }
@@ -169,7 +279,7 @@ internal sealed class TrayApp : ApplicationContext
         {
             // Terminou (ou o processo foi encerrado): mostra o resultado final
             _externoAtivo = false;
-            _miExecutar.Enabled = true;
+            _miExecutar.Enabled = _miManual.Enabled = true;
             AoMudar(p.Snapshot with { EmExecucao = false });
             AtualizarLogExterno(p);
         }
@@ -219,7 +329,7 @@ internal sealed class TrayApp : ApplicationContext
 
     private async void EnviarPendentes()
     {
-        if (_runner.EmExecucao || _externoAtivo || _enviandoPendentes) { MostrarJanela(); return; }
+        if (Ocupado()) return;
         if (!BotThex.Core.Envio.WebSanmaCredencial.Configurado) { ConfigurarEnvio(); return; }
         _enviandoPendentes = true;
         MostrarJanela();

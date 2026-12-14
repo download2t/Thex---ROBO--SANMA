@@ -171,11 +171,24 @@ public sealed class WebSanmaEnvio(BotConfig cfg, Action<string>? log = null)
         }
     }
 
+    /// <summary>JSONs gravados de uma data (todos ou só os relatórios pedidos), já enviados ou não.</summary>
+    public IEnumerable<string> ListarDaData(DateOnly data, IReadOnlyCollection<string>? relatorios = null)
+    {
+        var dir = Path.Combine(cfg.PastaSaida, data.ToString("yyyy-MM-dd"));
+        if (!Directory.Exists(dir)) return [];
+        return Directory.GetFiles(dir, "*.json").Where(f => !f.EndsWith(SufixoControle))
+            .Where(f => relatorios is null || relatorios.Contains(Path.GetFileNameWithoutExtension(f), StringComparer.OrdinalIgnoreCase))
+            .OrderBy(f => f).ToList();
+    }
+
     /// <summary>Envia tudo que está pendente. Devolve (enviados, rejeitados, falhas).</summary>
-    public async Task<(int Enviados, int Rejeitados, int Falhas)> EnviarPendentesAsync(CancellationToken ct = default)
+    public Task<(int Enviados, int Rejeitados, int Falhas)> EnviarPendentesAsync(CancellationToken ct = default)
+        => EnviarListaAsync(ListarPendentes().ToList(), ct);
+
+    /// <summary>Envia os arquivos indicados (manual: reenvia mesmo os que já foram). Devolve (enviados, rejeitados, falhas).</summary>
+    public async Task<(int Enviados, int Rejeitados, int Falhas)> EnviarListaAsync(IReadOnlyList<string> lista, CancellationToken ct = default)
     {
         int ok = 0, rej = 0, fal = 0;
-        var lista = ListarPendentes().ToList();
         for (var i = 0; i < lista.Count; i++)
         {
             var f = lista[i];

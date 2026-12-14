@@ -37,17 +37,21 @@ switch (args.FirstOrDefault()?.ToLowerInvariant())
         var cfg = BotConfig.Load();
         // run [id1,id2] [--manter] → só esses relatórios / guarda os PDFs em work\brutos (testes)
         if (args.Contains("--manter")) { cfg.ManterArquivosBaixados = true; args = args.Where(a => a != "--manter").ToArray(); }
-        if (args.Length >= 2)
-        {
-            var so = args[1].Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            foreach (var r in cfg.Relatorios) r.Ativo = so.Contains(r.Id, StringComparer.OrdinalIgnoreCase);
-        }
+        var (resto, de, ate, semEnvio) = Opcoes(args);
+        IReadOnlyCollection<string>? so = resto.Length >= 2
+            ? resto[1].Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) : null;
         var runner = new BotRunner(cfg);
         runner.Log += Console.WriteLine;
         using var cts = new CancellationTokenSource();
         Console.CancelKeyPress += (_, e) => { e.Cancel = true; cts.Cancel(); };
-        var snap = await runner.ExecutarAsync(ct: cts.Token);
-        return snap.Falhas == 0 ? 0 : 1;
+        var falhas = 0;
+        for (var d = de; d is null || d <= ate; d = d.Value.AddDays(1))
+        {
+            var snap = await runner.ExecutarAsync(new OpcoesExecucao(d, so, semEnvio ? false : null), cts.Token);
+            falhas += snap.Falhas;
+            if (d is null) break;
+        }
+        return falhas == 0 ? 0 : 1;
     }
 
     case "credenciais":
@@ -58,6 +62,36 @@ switch (args.FirstOrDefault()?.ToLowerInvariant())
         var s = LerSenha();
         CredentialStore.Save(u.Trim(), s);
         Console.WriteLine("Credenciais gravadas no Gerenciador de Credenciais do Windows.");
+        return 0;
+    }
+
+    case "config":
+    {
+        // config [--automatico sim|nao] [--horario HH:mm] [--dias N] [--envio auto|manual] [--relatorios id1,id2|todos]
+        var cfg = BotConfig.Load();
+        var mudou = false;
+        for (var i = 1; i + 1 < args.Length; i += 2)
+        {
+            var v = args[i + 1];
+            switch (args[i])
+            {
+                case "--automatico": cfg.ModoAutomatico = v is "sim" or "s" or "true" or "1"; break;
+                case "--horario": cfg.HorarioExecucao = TimeOnly.ParseExact(v, "HH:mm").ToString("HH:mm"); break;
+                case "--dias": cfg.DiasAtras = Math.Clamp(int.Parse(v), 0, 30); break;
+                case "--envio": cfg.EnviarAoWebSanma = v is "auto" or "automatico"; break;
+                case "--relatorios":
+                    var ids = v.Split(',', StringSplitOptions.TrimEntries);
+                    foreach (var r in cfg.Relatorios.Where(r => ReportParsers.Get(r.Id) is not null))
+                        r.Ativo = v == "todos" || ids.Contains(r.Id, StringComparer.OrdinalIgnoreCase);
+                    break;
+                default: Console.WriteLine($"Opção desconhecida: {args[i]}"); return 1;
+            }
+            mudou = true;
+        }
+        if (mudou) { cfg.SalvarPreferencias(); Console.WriteLine($"Gravado em {BotConfig.ArquivoLocal}"); cfg = BotConfig.Load(); }
+        Console.WriteLine($"Automático: {(cfg.ModoAutomatico ? "ligado" : "desligado")} · horário {cfg.Horario:HH:mm} · dados de {cfg.DiasAtras} dia(s) antes");
+        Console.WriteLine($"Envio ao WebSanma: {(cfg.EnviarAoWebSanma ? "automático" : "manual")} ({(BotThex.Core.Envio.WebSanmaCredencial.Configurado ? "configurado" : "não configurado")})");
+        Console.WriteLine($"Relatórios: {string.Join(", ", cfg.Relatorios.Where(r => r.Ativo).Select(r => r.Id))}");
         return 0;
     }
 
@@ -85,9 +119,15 @@ switch (args.FirstOrDefault()?.ToLowerInvariant())
         // Envia os JSONs pendentes dos últimos dias (os que ainda não foram aceitos pelo WebSanma)
         var cfg = BotConfig.Load();
         var envio = new BotThex.Core.Envio.WebSanmaEnvio(cfg, Console.WriteLine);
-        var pend = envio.ListarPendentes().ToList();
-        Console.WriteLine($"{pend.Count} arquivo(s) pendente(s).");
-        var (ok, rej, fal) = await envio.EnviarPendentesAsync();
+        var (resto, de, ate, _) = Opcoes(args);
+        IReadOnlyCollection<string>? so = resto.Length >= 2
+            ? resto[1].Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) : null;
+        // enviar --data dd/MM/aaaa [--ate dd/MM/aaaa] [ids] → reenvia os dados gravados dessas datas; sem --data → só os pendentes
+        var lista = de is null
+            ? envio.ListarPendentes().ToList()
+            : Enumerable.Range(0, ate!.Value.DayNumber - de.Value.DayNumber + 1).SelectMany(i => envio.ListarDaData(de.Value.AddDays(i), so)).ToList();
+        Console.WriteLine($"{lista.Count} arquivo(s) para enviar.");
+        var (ok, rej, fal) = await envio.EnviarListaAsync(lista);
         Console.WriteLine($"Enviados: {ok} · recusados: {rej} · ainda pendentes: {fal}");
         return rej + fal == 0 ? 0 : 1;
     }
@@ -101,14 +141,41 @@ switch (args.FirstOrDefault()?.ToLowerInvariant())
         Console.WriteLine("""
             BotThex CLI
               parse <relatorio> <arquivo> [saida.json]   Lê um arquivo exportado e mostra o JSON
-              run                                        Executa todos os relatórios ativos (como a bandeja)
+              run [ids] [--data dd/MM/aaaa] [--ate dd/MM/aaaa] [--sem-envio]
+                                                         Executa (padrão: relatórios ativos, dados de hoje − DiasAtras)
               credenciais                                Grava usuário/senha do THEx no Windows
+              config [--automatico sim|nao] [--horario HH:mm] [--dias N] [--envio auto|manual] [--relatorios ids|todos]
+                                                         Mostra ou muda as configurações (as mesmas da bandeja)
               envio-config                               Grava endereço + chave da API do WebSanma no Windows
               envio-testar                               Testa endereço + chave (GET …/ping)
-              enviar                                     Envia os JSONs pendentes dos últimos dias
+              enviar [ids] [--data dd/MM/aaaa] [--ate dd/MM/aaaa]
+                                                         Envia os pendentes, ou os dados gravados das datas pedidas
               envio-remover                              Remove a configuração de envio
             """);
         return 1;
+}
+
+static (string[] Resto, DateOnly? De, DateOnly? Ate, bool SemEnvio) Opcoes(string[] args)
+{
+    DateOnly? de = null, ate = null;
+    var semEnvio = false;
+    var resto = new List<string>();
+    for (var i = 0; i < args.Length; i++)
+    {
+        switch (args[i])
+        {
+            case "--data": de = Data(args[++i]); break;
+            case "--ate": ate = Data(args[++i]); break;
+            case "--sem-envio": semEnvio = true; break;
+            default: resto.Add(args[i]); break;
+        }
+    }
+    if (ate is not null && de is null) throw new ArgumentException("--ate precisa de --data.");
+    ate ??= de;
+    if (de > ate) throw new ArgumentException("--ate antes de --data.");
+    return (resto.ToArray(), de, ate, semEnvio);
+
+    static DateOnly Data(string s) => DateOnly.ParseExact(s, ["dd/MM/yyyy", "yyyy-MM-dd"], System.Globalization.CultureInfo.InvariantCulture);
 }
 
 static string LerSenha()

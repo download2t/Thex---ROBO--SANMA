@@ -65,6 +65,27 @@ Teste guardando os PDFs baixados (dados de hóspedes — apagar depois): `dotnet
   Em produção, grave as credenciais logado com a mesma conta que roda o robô.
 - `.gitignore` bloqueia `*.pdf`, `*.xls*`, `*.csv`, `saida/`, `logs/`. Prints de falha ficam em `logs/` e são apagados após `DiasManterLogs`.
 
+## Configurar e executar pela bandeja
+
+Clique direito no ícone do robô (ou botões da janela de progresso):
+
+- **Configurações...**: liga/desliga a execução automática, horário (padrão 06:00), quantos dias antes são os dados (padrão 1 = ontem), envio automático ou manual ao WebSanma, tentativas por relatório e quais relatórios entram na execução automática.
+- **Execução automática**: liga/desliga direto pelo menu.
+- **Executar agora**: execução padrão (relatórios marcados, dados de ontem).
+- **Executar / enviar manualmente...**: escolhe a data (ou um período, um dia de cada vez, até 31), os relatórios e a ação: *Baixar e enviar*, *Só baixar* ou *Só enviar (já baixados)*.
+
+O que for mudado fica em `appsettings.Local.json` ao lado do programa (atualizar o robô não apaga).
+
+Pelo console (servidor / Agendador de Tarefas):
+
+```powershell
+BotThex.Cli config                                   # mostra
+BotThex.Cli config --horario 07:30 --automatico sim --dias 1 --envio auto --relatorios todos
+BotThex.Cli run --data 10/12/2026 --ate 12/12/2026   # baixa (e envia) esses dias
+BotThex.Cli run rds,caixa --data 10/12/2026 --sem-envio
+BotThex.Cli enviar --data 10/12/2026                 # envia o que já foi baixado nesse dia
+```
+
 ## Instalar no servidor
 
 Gerar o instalador (na máquina de desenvolvimento):

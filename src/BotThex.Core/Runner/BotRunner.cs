@@ -56,18 +56,25 @@ public sealed class BotRunner(BotConfig cfg, Func<IReportSource>? sourceFactory 
     }
 
     /// <summary>Uma execução por vez na máquina (bandeja e console disputam o mesmo login do THEx).</summary>
-    public async Task<RunSnapshot> ExecutarAsync(DateOnly? data = null, CancellationToken ct = default)
+    public Task<RunSnapshot> ExecutarAsync(DateOnly? data = null, CancellationToken ct = default)
+        => ExecutarAsync(new OpcoesExecucao(data), ct);
+
+    public async Task<RunSnapshot> ExecutarAsync(OpcoesExecucao op, CancellationToken ct = default)
     {
         using var trava = new Semaphore(1, 1, @"Global\BotThex.Execucao");
         if (!trava.WaitOne(0))
             throw new InvalidOperationException("Outra execução do robô já está em andamento (bandeja ou console).");
-        try { return await ExecutarInternoAsync(data, ct); }
+        try { return await ExecutarInternoAsync(op, ct); }
         finally { trava.Release(); }
     }
 
-    private async Task<RunSnapshot> ExecutarInternoAsync(DateOnly? data, CancellationToken ct)
+    private async Task<RunSnapshot> ExecutarInternoAsync(OpcoesExecucao op, CancellationToken ct)
     {
-        var relatorios = cfg.Relatorios.Where(r => r.Ativo).ToList();
+        var data = op.Data;
+        var relatorios = op.Relatorios is null
+            ? cfg.Relatorios.Where(r => r.Ativo).ToList()
+            : cfg.Relatorios.Where(r => op.Relatorios.Contains(r.Id, StringComparer.OrdinalIgnoreCase)).ToList();
+        var enviar = op.Enviar ?? cfg.EnviarAoWebSanma;
         lock (_lock)
         {
             if (_emExecucao) throw new InvalidOperationException("Já existe uma execução em andamento.");
@@ -87,7 +94,7 @@ public sealed class BotRunner(BotConfig cfg, Func<IReportSource>? sourceFactory 
         await using var source = (sourceFactory ?? (() => ReportSourceFactory.Create(cfg)))();
         Escrever($"Fonte: {source.Nome}");
         _envio = null; _envioIndisponivel = false; _enviados = 0; _envioPendentes = 0; _recusados = 0;
-        if (!cfg.EnviarAoWebSanma) Escrever("Envio ao WebSanma desligado (EnviarAoWebSanma=false) — dados só gravados no PC.");
+        if (!enviar) Escrever("Envio ao WebSanma desligado nesta execução — dados só gravados no PC (envie depois pelo menu 'Executar / enviar manualmente').");
         else if (!WebSanmaCredencial.Configurado) Escrever("Envio ao WebSanma não configurado — dados só gravados no PC.");
         else
         {
@@ -304,3 +311,6 @@ public sealed class BotRunner(BotConfig cfg, Func<IReportSource>? sourceFactory 
         catch { }
     }
 }
+
+/// <summary>O que executar: data de referência (null = hoje − DiasAtras), relatórios (null = os ativos) e se envia ao WebSanma (null = configuração).</summary>
+public sealed record OpcoesExecucao(DateOnly? Data = null, IReadOnlyCollection<string>? Relatorios = null, bool? Enviar = null);
