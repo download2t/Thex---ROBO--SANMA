@@ -46,6 +46,7 @@ public sealed class ThexSource(BotConfig cfg) : IReportSource
                 ViewportSize = new ViewportSize { Width = 1440, Height = 900 },
             });
             _context.SetDefaultTimeout(cfg.TimeoutPassoSeg * 1000);
+            await ThexNavegacao.BloquearAvisosAsync(_context);
             _logado = false;
         }
 
@@ -53,6 +54,7 @@ public sealed class ThexSource(BotConfig cfg) : IReportSource
         {
             _page = await _context!.NewPageAsync();
             _logado = false;
+            await ThexNavegacao.RegistrarRemocaoDeAvisosAsync(_page, etapa);
         }
 
         if (_logado) return;
@@ -454,6 +456,36 @@ public static class ThexNavegacao
         // Item da lista (li) com o nome exato — evita clicar no título da seção (ex.: "Governança")
         c.Etapa($"Selecionando '{nomeRelatorio}'");
         await c.Page.Locator("li").Filter(new() { HasTextRegex = new Regex($"^\\s*{Regex.Escape(nomeRelatorio)}\\s*$") }).First.ClickAsync();
+    }
+
+    /// <summary>
+    /// O THEx carrega o GetDemo (app.getdemo.com.br), que abre avisos e tours em iframes por cima de tudo
+    /// (ex.: 14/12/2026 "Verificação em duas etapas obrigatória"). Eles bloqueiam os cliques do robô.
+    /// 1) o navegador do robô não carrega nada do GetDemo; 2) CSS esconde esses iframes se algum aparecer.
+    /// </summary>
+    public static readonly Regex DominiosDeAviso = new(@"^https?://([^/]+\.)?getdemo\.com\.br(/|$)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private const string SeletorAvisos = "iframe[src*='getdemo' i], iframe[getdemo-checklist-player], iframe[getdemo-hotspot-player], iframe[getdemo-banner-player], iframe[getdemo-help-center-player]";
+
+    public static async Task BloquearAvisosAsync(IBrowserContext ctx)
+    {
+        await ctx.RouteAsync(DominiosDeAviso, r => r.AbortAsync());
+        await ctx.AddInitScriptAsync("""
+            (() => {
+              const css = "SELETOR { display: none !important; pointer-events: none !important; }";
+              const por = () => { const s = document.createElement('style'); s.textContent = css; (document.head || document.documentElement).appendChild(s); };
+              if (document.documentElement) por(); else document.addEventListener('DOMContentLoaded', por);
+            })();
+            """.Replace("SELETOR", SeletorAvisos));
+    }
+
+    /// <summary>Plano B: se um aviso do GetDemo ficar visível antes de um clique, remove os iframes dele e segue.</summary>
+    public static async Task RegistrarRemocaoDeAvisosAsync(IPage page, Action<string> etapa)
+    {
+        await page.AddLocatorHandlerAsync(page.Locator(SeletorAvisos).First, async () =>
+        {
+            await page.EvaluateAsync("s => document.querySelectorAll(s).forEach(f => f.remove())", SeletorAvisos);
+            etapa("Aviso do THEx (GetDemo) removido da tela");
+        });
     }
 
     /// <summary>Dashboard carregado = "Você está no &lt;HOTEL&gt;" visível.</summary>
