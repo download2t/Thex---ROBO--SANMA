@@ -1,4 +1,4 @@
-using BotThex.Core.Envio;
+﻿using BotThex.Core.Envio;
 
 namespace BotThex.Tray;
 
@@ -9,6 +9,7 @@ internal sealed class EnvioForm : Form
     {
         Text = "Envio ao WebSanma";
         Font = new Font("Segoe UI", 9.75f);
+        Icon = Visual.Robo;
         AutoScaleMode = AutoScaleMode.Dpi;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = MinimizeBox = false;

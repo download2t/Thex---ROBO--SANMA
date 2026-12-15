@@ -492,28 +492,18 @@ internal sealed class TrayApp : ApplicationContext
 
     private void AtualizarIcone(EstadoIcone estado, string tooltip)
     {
-        var cor = estado switch
+        Color? cor = estado switch
         {
             EstadoIcone.Executando => Color.FromArgb(37, 99, 235),
             EstadoIcone.Ok => Color.FromArgb(22, 163, 74),
             EstadoIcone.Erro => Color.FromArgb(220, 38, 38),
-            _ => Color.FromArgb(100, 116, 139),
+            _ => null,
         };
-        using var bmp = new Bitmap(32, 32);
-        using (var g = Graphics.FromImage(bmp))
-        {
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
-            using var b = new SolidBrush(cor);
-            g.FillEllipse(b, 1, 1, 30, 30);
-            using var fonte = new Font("Segoe UI", 15, FontStyle.Bold, GraphicsUnit.Pixel);
-            var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-            g.DrawString("T", fonte, Brushes.White, new RectangleF(0, 1, 32, 32), sf);
-        }
+        using var bmp = Visual.ComEstado(cor, SystemInformation.SmallIconSize.Width >= 20 ? 32 : 16);
         var hicon = bmp.GetHicon();
         var novo = Icon.FromHandle(hicon);
         _icon.Icon = novo;
-        _form.Icon = novo;
+        _form.Icon = Visual.Robo;
         if (_iconeAtual is not null) { var antigo = _iconeAtual.Handle; _iconeAtual.Dispose(); DestroyIcon(antigo); }
         _iconeAtual = novo;
         _icon.Text = tooltip.Length > 127 ? tooltip[..127] : tooltip;

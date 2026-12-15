@@ -192,6 +192,30 @@ switch (args.FirstOrDefault()?.ToLowerInvariant())
         return snap.Falhas == 0 ? 0 : 1;
     }
 
+    case "funcionarios-previa" when args.Length >= 2:
+    case "funcionarios-importar" when args.Length >= 2:
+    {
+        // funcionarios-previa planilha.xlsx → o que seria importado (só contagens) · funcionarios-importar planilha.xlsx [--dias N]
+        var cfg = BotConfig.Load();
+        var servico = new BotThex.Core.Acessos.AcessosServico(cfg, Console.WriteLine);
+        var p = BotThex.Core.Acessos.PlanilhaFuncionarios.Prever(args[1], servico);
+        Console.WriteLine("Colunas: " + string.Join(", ", p.Colunas.Select(c => $"{c.Key} = \"{c.Value}\"")));
+        foreach (var g in p.Linhas.GroupBy(l => l.Situacao)) Console.WriteLine($"  {g.Key}: {g.Count()}");
+        Console.WriteLine($"  Sem CPF: {p.Linhas.Count(l => l.Dados.Documento is null)} · setores: {p.Linhas.Select(l => l.Dados.Setor).Distinct().Count()}");
+        if (p.ForaDaPlanilha.Count > 0) Console.WriteLine($"  Com acesso ativo e fora da planilha: {p.ForaDaPlanilha.Count} (desative pelo painel, se for o caso)");
+        if (args[0] == "funcionarios-previa") return 0;
+
+        var dias = args.SkipWhile(a => a != "--dias").Skip(1).Select(int.Parse).Cast<int?>().FirstOrDefault();
+        int ok = 0, erro = 0;
+        foreach (var l in p.Linhas.Where(l => l.Situacao == BotThex.Core.Acessos.SituacaoImportacao.Novo))
+        {
+            try { await servico.CadastrarFuncionarioAsync(l.Dados, dias, "Funcionário importado da planilha"); ok++; }
+            catch (Exception ex) { erro++; Console.WriteLine($"Linha {l.Linha}: {ex.Message}"); }
+        }
+        Console.WriteLine($"Importados: {ok} · erros: {erro}");
+        return erro == 0 ? 0 : 1;
+    }
+
     case "acessos-coletar":
     {
         var cfg = BotConfig.Load();

@@ -1,4 +1,4 @@
-using BotThex.Core.Config;
+﻿using BotThex.Core.Config;
 
 namespace BotThex.Tray;
 
@@ -9,6 +9,7 @@ internal sealed class CredentialsForm : Form
     {
         Text = "Acesso ao THEx (usuário do robô)";
         Font = new Font("Segoe UI", 9.75f);
+        Icon = Visual.Robo;
         AutoScaleMode = AutoScaleMode.Dpi;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = MinimizeBox = false;

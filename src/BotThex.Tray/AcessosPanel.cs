@@ -21,7 +21,7 @@ internal sealed class AcessosPanel : UserControl
     private readonly Label _titulo = new() { Text = "Acessos ao Wi-Fi", AutoSize = true, Font = new Font("Segoe UI", 13f, FontStyle.Bold), Margin = new Padding(0, 0, 0, 2) };
     private readonly Label _status = new() { AutoSize = true, ForeColor = Cinza, Margin = new Padding(0, 0, 0, 2) };
     private readonly Label _resumo = new() { AutoSize = true, ForeColor = Cinza, Margin = new Padding(0, 0, 0, 8) };
-    private readonly TextBox _busca = new() { Width = 300, PlaceholderText = "Nome, identificação, reserva, UH, voucher, documento ou setor" };
+    private readonly TextBox _busca = new() { Width = 300, PlaceholderText = "Nome, identificação, reserva, UH, voucher, setor, função, matrícula ou CPF" };
     private readonly ComboBox _tipo = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 120 };
     private readonly ComboBox _situacao = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 120 };
     private readonly CheckBox _soConectados = new() { Text = "Só conectados agora", AutoSize = true, Margin = new Padding(8, 6, 3, 3) };
@@ -40,6 +40,7 @@ internal sealed class AcessosPanel : UserControl
     };
     private readonly Button _btSync = Botao("⟳  Sincronizar agora");
     private readonly Button _btFuncionario = Botao("+  Funcionário...");
+    private readonly Button _btImportar = Botao("Importar planilha...");
     private readonly Button _btAtualizar = Botao("Atualizar");
     private readonly Button _btConfig = Botao("Configurar...");
     private readonly Button _btCopiar = Botao("Copiar voucher");
@@ -75,11 +76,18 @@ internal sealed class AcessosPanel : UserControl
         var textos = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false, Dock = DockStyle.Top, Margin = new Padding(0) };
         textos.Controls.AddRange([_titulo, _status, _resumo]);
         var acoes = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, Margin = new Padding(0) };
-        acoes.Controls.AddRange([_btSync, _btFuncionario, _btAtualizar, _btConfig]);
+        acoes.Controls.AddRange([_btSync, _btFuncionario, _btImportar, _btAtualizar, _btConfig]);
         var filtros = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, Padding = new Padding(0, 6, 0, 6) };
-        filtros.Controls.Add(Rotulo("Buscar:")); filtros.Controls.Add(_busca);
-        filtros.Controls.Add(Rotulo("Tipo:")); filtros.Controls.Add(_tipo);
-        filtros.Controls.Add(Rotulo("Situação:")); filtros.Controls.Add(_situacao);
+        // Cada rótulo fica junto do seu campo: em janela estreita o par inteiro passa para a linha de baixo
+        static FlowLayoutPanel Par(Control rotulo, Control campo)
+        {
+            var p = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 8, 0) };
+            p.Controls.Add(rotulo); p.Controls.Add(campo);
+            return p;
+        }
+        filtros.Controls.Add(Par(Rotulo("Buscar:"), _busca));
+        filtros.Controls.Add(Par(Rotulo("Tipo:"), _tipo));
+        filtros.Controls.Add(Par(Rotulo("Situação:"), _situacao));
         filtros.Controls.Add(_soConectados);
 
         // Detalhe do selecionado
@@ -105,7 +113,7 @@ internal sealed class AcessosPanel : UserControl
         raiz.Controls.Add(acoes);
         raiz.Controls.Add(textos);
         Controls.Add(raiz);
-        Load += (_, _) => { split.SplitterDistance = Math.Max(160, split.Height - 230); };
+        Visual.DivisaoInferior(split, 250, 140);
 
         var atraso = new System.Windows.Forms.Timer { Interval = 300 };
         atraso.Tick += (_, _) => { atraso.Stop(); Filtrar(); };
@@ -119,6 +127,7 @@ internal sealed class AcessosPanel : UserControl
         _btConfig.Click += (s, e) => ConfigurarClicado?.Invoke(this, e);
         _btAtualizar.Click += async (_, _) => await AtualizarConexoesAsync();
         _btFuncionario.Click += (_, _) => NovoFuncionario();
+        _btImportar.Click += (_, _) => ImportarPlanilha();
         _btCopiar.Click += (_, _) => { if (Selecionado() is { VoucherCodigo: not null } a) Clipboard.SetText(a.CodigoFormatado); };
         _btTrocar.Click += async (_, _) => await TrocarAsync();
         _btDesativar.Click += async (_, _) => await DesativarAsync();
@@ -187,7 +196,8 @@ internal sealed class AcessosPanel : UserControl
         var itens = _todos.Where(a =>
             (_tipo.SelectedIndex == 0 || (_tipo.SelectedIndex == 1) == (a.Tipo == TipoAcesso.Hospede)) &&
             (!_soConectados.Checked || _conectados.ContainsKey(a.Id)) &&
-            (termo.Length == 0 || Norm($"{a.NomeCompleto} {a.Identificacao} {a.Reserva} {a.Uh} {a.Setor} {a.VoucherCodigo}").Contains(termo)
+            (termo.Length == 0 || Norm($"{a.NomeCompleto} {a.Identificacao} {a.Reserva} {a.Uh} {a.Setor} {a.Funcao} {a.VoucherCodigo}").Contains(termo)
+             || (a.Matricula is not null && Norm(a.Matricula) == termo)
              || (digitos.Length >= 4 && ((a.VoucherCodigo ?? "").Contains(digitos) || new string((a.Documento ?? "").Where(char.IsDigit).ToArray()).Contains(digitos)))))
             .ToList();
 
@@ -240,7 +250,8 @@ internal sealed class AcessosPanel : UserControl
         _detalhe.Text = a.Tipo == TipoAcesso.Hospede
             ? $"{a.NomeCompleto}  ·  {a.Identificacao}  ·  Reserva {a.Reserva}  ·  UH {a.Uh}  ·  {a.Chegada:dd/MM} a {a.Partida:dd/MM}  ·  Voucher {a.CodigoFormatado}" +
               (a.EstaAtivo ? $"  ·  removido em {a.RemoverEm:dd/MM}" : $"  ·  removido {a.RemovidoEm:dd/MM HH:mm} ({a.Motivo})")
-            : $"{a.NomeCompleto}  ·  {a.Identificacao}  ·  {a.Setor}  ·  Doc. {a.DocumentoMascarado}  ·  Voucher {a.CodigoFormatado}" +
+            : $"{a.NomeCompleto}  ·  {a.Identificacao}  ·  {a.Setor}" + (a.Funcao is null ? "" : $" ({a.Funcao})") +
+              (a.Matricula is null ? "" : $"  ·  Matrícula {a.Matricula}") + (a.Documento is null ? "  ·  sem CPF" : $"  ·  Doc. {a.DocumentoMascarado}") + $"  ·  Voucher {a.CodigoFormatado}" +
               (a.EstaAtivo ? $"  ·  válido até {a.RemoverEm:dd/MM/yyyy}" : $"  ·  removido {a.RemovidoEm:dd/MM HH:mm} ({a.Motivo})") + $"  ·  cadastrado por {a.CriadoPor}";
         try
         {
@@ -262,6 +273,17 @@ internal sealed class AcessosPanel : UserControl
         f.ShowDialog(FindForm());
         if (f.Criado is null) return;
         AdicionarLog($"Funcionário cadastrado: {f.Criado.Identificacao} ({f.Criado.Setor}) · voucher {f.Criado.CodigoFormatado}");
+        Recarregar();
+        Alterado?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void ImportarPlanilha()
+    {
+        if (!UnifiCredencial.Configurado) { ConfigurarClicado?.Invoke(this, EventArgs.Empty); return; }
+        using var f = new ImportarFuncionariosForm(Servico, _cfg.Acessos.ValidadeFuncionarioDias);
+        f.ShowDialog(FindForm());
+        if (f.Importados == 0) return;
+        AdicionarLog($"Planilha importada: {f.Importados} funcionário(s) com voucher novo.");
         Recarregar();
         Alterado?.Invoke(this, EventArgs.Empty);
     }
@@ -310,7 +332,7 @@ internal sealed class AcessosPanel : UserControl
     {
         using var f = new Form
         {
-            Text = titulo, Font = Font, FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false,
+            Text = titulo, Font = Font, Icon = Visual.Robo, ShowIcon = true, FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false,
             StartPosition = FormStartPosition.CenterParent, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(16),
         };
         var motivo = new TextBox { Width = 400 };

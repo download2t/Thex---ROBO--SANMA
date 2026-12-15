@@ -150,26 +150,28 @@ public sealed class AcessosServico(BotConfig cfg, Action<string>? log = null, Fu
 
     // ---------------- Funcionários ----------------
 
-    public async Task<Acesso> CadastrarFuncionarioAsync(string nomeCompleto, string documento, string setor, int? dias = null, CancellationToken ct = default)
-    {
-        nomeCompleto = Regex.Replace(nomeCompleto.Trim(), @"\s+", " ");
-        documento = documento.Trim();
-        setor = setor.Trim();
-        if (nomeCompleto.Split(' ').Length < 2) throw new ArgumentException("Informe nome e sobrenome.");
-        if (string.IsNullOrWhiteSpace(documento)) throw new ArgumentException("Informe o documento.");
-        if (string.IsNullOrWhiteSpace(setor)) throw new ArgumentException("Informe o setor.");
-        var docNum = new string(documento.Where(char.IsLetterOrDigit).ToArray());
-        if (Db.Ativos(TipoAcesso.Funcionario).Any(f => new string((f.Documento ?? "").Where(char.IsLetterOrDigit).ToArray()).Equals(docNum, StringComparison.OrdinalIgnoreCase)))
-            throw new InvalidOperationException("Já existe um acesso ativo para este documento. Use \"Trocar voucher\" ou desative o anterior.");
+    /// <summary>Dados de um funcionário (tela de cadastro ou linha da planilha). Só nome e setor são obrigatórios.</summary>
+    public sealed record DadosFuncionario(string Nome, string Setor, string? Documento = null, string? Matricula = null, string? Funcao = null, string? IdExterno = null);
 
-        var partes = nomeCompleto.Split(' ');
+    public Task<Acesso> CadastrarFuncionarioAsync(string nomeCompleto, string? documento, string setor, int? dias = null, CancellationToken ct = default)
+        => CadastrarFuncionarioAsync(new DadosFuncionario(nomeCompleto, setor, documento), dias, "Funcionário cadastrado", ct);
+
+    public async Task<Acesso> CadastrarFuncionarioAsync(DadosFuncionario d, int? dias, string evento, CancellationToken ct = default)
+    {
+        d = Limpar(d);
+        if (d.Nome.Length < 2) throw new ArgumentException("Informe o nome.");
+        if (d.Setor.Length == 0) throw new ArgumentException("Informe o setor.");
+        if (FuncionarioAtivo(d) is { } existente)
+            throw new InvalidOperationException($"Já existe um acesso ativo para esta pessoa ({existente.Identificacao}, {existente.Setor}). Use \"Trocar voucher\" ou desative o anterior.");
+
+        var partes = d.Nome.Split(' ');
         var agora = DateTime.Now;
         var validade = dias ?? _ac.ValidadeFuncionarioDias;
         var a = new Acesso
         {
             Tipo = TipoAcesso.Funcionario,
             Nome = Capitalizar(partes[0]), Sobrenome = Capitalizar(string.Join(" ", partes.Skip(1))),
-            Documento = documento, Setor = setor,
+            Documento = d.Documento, Setor = d.Setor, Matricula = d.Matricula, Funcao = d.Funcao, IdExterno = d.IdExterno,
             RemoverEm = DateOnly.FromDateTime(agora).AddDays(validade),
             CriadoEm = agora, CriadoPor = Environment.UserName,
         };
@@ -178,8 +180,33 @@ public sealed class AcessosServico(BotConfig cfg, Action<string>? log = null, Fu
         var v = await unifi.CriarVoucherAsync(NomeVoucher(a), MinutosAte(agora, FimDoDia(a.RemoverEm.Value)), ct);
         AplicarVoucher(a, v, agora);
         Db.Inserir(a);
-        Db.Evento("Funcionário cadastrado", a.Id, $"{a.Identificacao} · setor {setor} · doc {a.DocumentoMascarado} · voucher {a.CodigoFormatado} · até {a.RemoverEm:dd/MM/yyyy}");
+        Db.Evento(evento, a.Id, $"{a.Identificacao} · setor {a.Setor}"
+            + (a.Matricula is null ? "" : $" · matrícula {a.Matricula}") + (a.Documento is null ? " · sem documento" : $" · doc {a.DocumentoMascarado}")
+            + $" · voucher {a.CodigoFormatado} · até {a.RemoverEm:dd/MM/yyyy}");
         return a;
+    }
+
+    /// <summary>
+    /// Mesma pessoa já com acesso ativo? Procura pelo Id da planilha, depois matrícula, depois documento;
+    /// sem nenhum deles, pelo nome + setor.
+    /// </summary>
+    public Acesso? FuncionarioAtivo(DadosFuncionario d)
+    {
+        d = Limpar(d);
+        var ativos = Db.Ativos(TipoAcesso.Funcionario);
+        static string N(string? s) => new string((s ?? "").Where(char.IsLetterOrDigit).ToArray()).ToUpperInvariant().TrimStart('0');
+        if (d.IdExterno is { } id && ativos.FirstOrDefault(f => string.Equals(f.IdExterno, id, StringComparison.OrdinalIgnoreCase)) is { } porId) return porId;
+        if (d.Matricula is { } m && ativos.FirstOrDefault(f => f.Matricula is not null && N(f.Matricula) == N(m)) is { } porMatricula) return porMatricula;
+        if (d.Documento is { } doc && ativos.FirstOrDefault(f => f.Documento is not null && N(f.Documento) == N(doc)) is { } porDoc) return porDoc;
+        if (d.IdExterno is null && d.Matricula is null && d.Documento is null)
+            return ativos.FirstOrDefault(f => Norm(f.NomeCompleto) == Norm(d.Nome) && Norm(f.Setor ?? "") == Norm(d.Setor));
+        return null;
+    }
+
+    private static DadosFuncionario Limpar(DadosFuncionario d)
+    {
+        static string? Opc(string? s) => string.IsNullOrWhiteSpace(s) ? null : Regex.Replace(s.Trim(), @"\s+", " ");
+        return new DadosFuncionario(Opc(d.Nome) ?? "", Opc(d.Setor) ?? "", Opc(d.Documento), Opc(d.Matricula), Opc(d.Funcao), Opc(d.IdExterno));
     }
 
     /// <summary>Apaga o voucher na hora e desconecta quem estiver usando (desligamento, código vazado...).</summary>

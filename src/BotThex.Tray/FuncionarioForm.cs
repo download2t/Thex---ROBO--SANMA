@@ -11,6 +11,7 @@ internal sealed class FuncionarioForm : Form
     {
         Text = "Novo acesso de funcionário";
         Font = new Font("Segoe UI", 9.75f);
+        Icon = Visual.Robo;
         AutoScaleMode = AutoScaleMode.Dpi;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = MinimizeBox = false;
@@ -20,7 +21,9 @@ internal sealed class FuncionarioForm : Form
         Padding = new Padding(16);
 
         var nome = new TextBox { Width = 360, PlaceholderText = "Nome e sobrenome" };
-        var documento = new TextBox { Width = 200, PlaceholderText = "CPF ou outro documento" };
+        var documento = new TextBox { Width = 200, PlaceholderText = "Opcional" };
+        var matricula = new TextBox { Width = 120, PlaceholderText = "Opcional" };
+        var funcao = new TextBox { Width = 200, PlaceholderText = "Opcional" };
         var setor = new ComboBox { Width = 200, DropDownStyle = ComboBoxStyle.DropDown };
         setor.Items.AddRange(servico.Db.Listar("tipo = $t", ("$t", TipoAcesso.Funcionario.ToString()))
             .Select(f => f.Setor ?? "").Where(s => s.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(s => s).ToArray<object>());
@@ -35,7 +38,7 @@ internal sealed class FuncionarioForm : Form
         {
             AutoSize = true, MaximumSize = new Size(380, 0), ForeColor = Color.FromArgb(100, 116, 139), Margin = new Padding(3, 10, 3, 3),
             Text = "O voucher é pessoal: tudo o que for feito na rede com ele fica registrado em nome deste colaborador. " +
-                   "O documento aparece mascarado no painel.",
+                   "CPF e matrícula são opcionais; o CPF aparece mascarado no painel.",
         };
         var criar = new Button { Text = "Criar voucher", AutoSize = true };
         var copiar = new Button { Text = "Copiar código", AutoSize = true, Visible = false };
@@ -53,11 +56,11 @@ internal sealed class FuncionarioForm : Form
             Mostrar("Criando voucher no UniFi…", erro: false);
             try
             {
-                Criado = await servico.CadastrarFuncionarioAsync(nome.Text, documento.Text, setor.Text, (int)dias.Value);
+                Criado = await servico.CadastrarFuncionarioAsync(new AcessosServico.DadosFuncionario(nome.Text, setor.Text, documento.Text, matricula.Text, funcao.Text), (int)dias.Value, "Funcionário cadastrado");
                 Mostrar($"Acesso criado: {Criado.Identificacao} · {Criado.Setor} · válido até {Criado.RemoverEm:dd/MM/yyyy}. Entregue o código ao colaborador:", erro: false);
                 codigo.Text = Criado.CodigoFormatado;
                 codigo.Visible = copiar.Visible = true;
-                nome.Enabled = documento.Enabled = setor.Enabled = dias.Enabled = false;
+                nome.Enabled = documento.Enabled = matricula.Enabled = funcao.Enabled = setor.Enabled = dias.Enabled = false;
                 criar.Visible = false;
                 fechar.Text = "Fechar";
                 fechar.DialogResult = DialogResult.OK;
@@ -69,8 +72,10 @@ internal sealed class FuncionarioForm : Form
         var layout = new TableLayoutPanel { AutoSize = true, ColumnCount = 1, Dock = DockStyle.Fill };
         layout.Controls.Add(new Label { Text = "Nome completo", AutoSize = true });
         layout.Controls.Add(nome);
-        layout.Controls.Add(UnifiForm.Linha("Documento:", documento));
         layout.Controls.Add(UnifiForm.Linha("Setor:", setor));
+        layout.Controls.Add(UnifiForm.Linha("Função:", funcao));
+        layout.Controls.Add(UnifiForm.Linha("CPF / documento:", documento));
+        layout.Controls.Add(UnifiForm.Linha("Matrícula:", matricula));
         layout.Controls.Add(UnifiForm.Linha("Válido por", dias, "dias"));
         layout.Controls.Add(resultado);
         layout.Controls.Add(codigo);

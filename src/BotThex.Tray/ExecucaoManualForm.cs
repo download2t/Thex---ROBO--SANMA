@@ -16,6 +16,7 @@ internal sealed class ExecucaoManualForm : Form
     {
         Text = "Executar / enviar manualmente";
         Font = new Font("Segoe UI", 9.75f);
+        Icon = Visual.Robo;
         AutoScaleMode = AutoScaleMode.Dpi;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = MinimizeBox = false;

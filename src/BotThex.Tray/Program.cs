@@ -20,7 +20,7 @@ internal static class Program
             principal.Acessos.Recarregar();
             foreach (var (nome, form) in new (string, Form)[]
                      { ("configuracoes", new ConfiguracoesForm(cfg)), ("execucao-manual", new ExecucaoManualForm(cfg, true)),
-                       ("acessos", principal), ("unifi", new UnifiForm(cfg)), ("funcionario", new FuncionarioForm(demo, 365)) })
+                       ("acessos", principal), ("unifi", new UnifiForm(cfg)), ("funcionario", new FuncionarioForm(demo, 365)), ("importar", ImportarDemo(demo, cfg)) })
             {
                 form.StartPosition = FormStartPosition.Manual;
                 form.Location = new Point(-5000, -5000);
@@ -32,7 +32,25 @@ internal static class Program
                 bmp.Save(Path.Combine(args[1], nome + ".png"));
                 form.Close();
             }
+            // Fluxo real: abre em Relatórios e só depois troca para Acessos, em dois tamanhos de janela
+            foreach (var (nome, tam) in new[] { ("fluxo", new Size(1176, 745)), ("fluxo-pequena", new Size(900, 560)) })
+            {
+                var j = new ProgressForm(cfg) { StartPosition = FormStartPosition.Manual, Location = new Point(-5000, -5000), ShowInTaskbar = false, Size = tam };
+                j.Show(); Application.DoEvents();
+                Salvar(j, Path.Combine(args[1], nome + "-relatorios.png"));
+                j.MostrarPagina(ProgressForm.Pagina.Acessos); j.Acessos.Recarregar(); Application.DoEvents();
+                Salvar(j, Path.Combine(args[1], nome + "-acessos.png"));
+                j.Close();
+            }
             return;
+
+            static void Salvar(Form f, string arq)
+            {
+                Application.DoEvents();
+                using var bmp = new Bitmap(f.Width, f.Height);
+                f.DrawToBitmap(bmp, new Rectangle(Point.Empty, f.Size));
+                bmp.Save(arq);
+            }
         }
 
         using var mutex = new Mutex(true, @"Local\BotThex.Tray", out var primeiro);
@@ -46,6 +64,15 @@ internal static class Program
         Application.Run(new TrayApp());
     }
 
+    private static ImportarFuncionariosForm ImportarDemo(BotThex.Core.Acessos.AcessosServico demo, BotThex.Core.Config.BotConfig cfg)
+    {
+        var csv = Path.Combine(cfg.PastaTrabalho, "colaboradores-exemplo.csv");
+        File.WriteAllText(csv, "Nome;Setor;Função;Email;Matrícula;Id\r\nBruno Exemplo Lima;Cozinha;Cozinheiro;;201;a1\r\nCarla Exemplo;Governança;Camareira;;202;a2\r\n" +
+            "Carla Exemplo;Governança;Camareira;;202;a2\r\nFernanda Alves;Recepção;Recepcionista;;;\r\n;Bar;;;;\r\nDiego Exemplo;Bar;Barman;;204;a4\r\n", new System.Text.UTF8Encoding(true));
+        var f = new ImportarFuncionariosForm(demo, 365, escolherAoAbrir: false);
+        f.Carregar(csv);
+        return f;
+    }
     /// <summary>Pessoas inventadas, só para as capturas de tela.</summary>
     private static void DadosDemo(BotThex.Core.Acessos.AcessosDb db)
     {

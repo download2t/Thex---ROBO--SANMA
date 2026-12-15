@@ -1,4 +1,4 @@
-﻿# Robô THEx → WebSanma
+# Robô THEx → WebSanma
 
 Programa Windows (bandeja) que entra no TOTVS THEx PMS como uma pessoa, baixa os relatórios diários,
 extrai os dados e (fase seguinte) envia para a API do WebSanma. Roda separado do WebSanma.
@@ -95,7 +95,15 @@ A janela do robô tem um menu lateral: **Relatórios** (THEx → WebSanma) e **A
   - **Saída antecipada:** quem some do relatório perde o acesso no dia seguinte ao dia em que a saída foi percebida.
   - **Prorrogação:** se a nova partida passar da validade do voucher, o robô gera um código novo.
   - **Proteção:** se o relatório vier vazio ou com menos de `ProtecaoQuedaPercentual`% dos hóspedes ativos, o robô não remove ninguém por ausência.
-- **Funcionários:** cadastro manual (nome, documento, setor) em *Acessos > + Funcionário*. O voucher vale `ValidadeFuncionarioDias` (padrão 365) ou até alguém clicar em *Desativar*.
+- **Funcionários:** o voucher vale `ValidadeFuncionarioDias` (padrão 365) ou até alguém clicar em *Desativar*. Há dois jeitos de cadastrar:
+  - **Um por vez:** *Acessos > + Funcionário*, com nome e setor obrigatórios; função, CPF e matrícula são opcionais.
+  - **Planilha:** *Acessos > Importar planilha* (`.xlsx` ou `.csv`). As colunas são reconhecidas pelo cabeçalho, em qualquer ordem: Nome (obrigatória), Setor, Função, CPF/Documento, Matrícula e Id.
+    - **CPF:** pode faltar.
+    - **Outras colunas:** e-mail, admissão e afins são ignoradas.
+    - **Prévia:** mostra quem é novo, quem já tem acesso, as linhas repetidas e as sem nome. Você desmarca quem não quer importar.
+    - **Lista de vouchers:** depois da importação, *Salvar lista de vouchers* gera um CSV com nome, setor e código para entregar. Guarde em local restrito.
+    - **Reimportar:** importar a planilha atualizada não duplica ninguém. O robô reconhece a pessoa pelo Id, pela matrícula, pelo CPF ou por nome + setor. Quem foi importado antes e saiu da planilha aparece como aviso, para desativar pelo painel.
+    - **Modelo:** *Salvar modelo...* gera uma planilha em branco no formato certo.
 - **Identificação:** cada acesso tem uma identificação `primeiro.ultimo` (`ana.rodrigues`, `ana.rodrigues2`…).
   - **Nota no UniFi:** a nota do voucher leva o tipo, a reserva ou o setor e essa identificação.
   - **Conexões:** a cada `ColetarConexoesMinutos` (padrão 5) o robô registra quais dispositivos (MAC, IP, horários) usam cada voucher.
@@ -109,7 +117,7 @@ A janela do robô tem um menu lateral: **Relatórios** (THEx → WebSanma) e **A
 Configuração: *Acessos > Configurar...*. Pede o endereço do UDM (`https://…`), a API key (UniFi Network > Configurações > Integrações; usa a API oficial `…/proxy/network/integration/v1`), o site e o intervalo. A API key fica no Gerenciador de Credenciais (alvo `BotThex:UniFi`).
 
 LGPD: o registro (`dados\acessos\acessos.db`, SQLite) fica **só neste servidor** e nada disso vai ao WebSanma.
-- **Campos guardados:** nome, reserva, UH, datas, voucher e, para funcionários, documento e setor.
+- **Campos guardados:** nome, reserva, UH, datas, voucher e, para funcionários, setor, função, matrícula, Id da planilha e CPF, quando informado.
 - **Ficam de fora:** data de nascimento, e-mail e telefone que vêm no relatório. O PDF é apagado depois de lido.
 - **Documento:** aparece mascarado no painel.
 - **Guarda:** o histórico é apagado depois de `DiasManterHistorico` (padrão 365).
@@ -121,6 +129,8 @@ BotThex.Cli unifi-sondar          # campos que a API desta versão do UniFi devo
 BotThex.Cli acessos-simular       # baixa Hóspedes na Casa e mostra o que faria (não cria nada)
 BotThex.Cli acessos-sincronizar   # baixa e cria/remove os vouchers
 BotThex.Cli acessos-coletar       # registra os dispositivos conectados
+BotThex.Cli funcionarios-previa colaboradores.xlsx     # o que seria importado (só contagens)
+BotThex.Cli funcionarios-importar colaboradores.xlsx [--dias 365]
 ```
 
 ## Instalar no servidor

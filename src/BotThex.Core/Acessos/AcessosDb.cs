@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using Microsoft.Data.Sqlite;
 
 namespace BotThex.Core.Acessos;
@@ -28,6 +28,10 @@ public sealed class Acesso
     public DateOnly? Partida { get; set; }
     public string? Documento { get; set; }
     public string? Setor { get; set; }
+    public string? Matricula { get; set; }
+    public string? Funcao { get; set; }
+    /// <summary>Id da pessoa no sistema de origem (coluna "Id" da planilha de colaboradores) — reconhece quem já foi importado.</summary>
+    public string? IdExterno { get; set; }
     public string? VoucherId { get; set; }
     public string? VoucherCodigo { get; set; }
     /// <summary>Até quando o voucher vale com certeza (criação + validade).</summary>
@@ -92,6 +96,16 @@ public sealed class AcessosDb
               id INTEGER PRIMARY KEY AUTOINCREMENT, quando TEXT NOT NULL, usuario TEXT NOT NULL, acao TEXT NOT NULL, acesso_id INTEGER, detalhe TEXT);
             CREATE INDEX IF NOT EXISTS ix_eventos_acesso ON eventos(acesso_id);
             """);
+        // Colunas novas (bancos criados por versões anteriores)
+        var colunas = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using (var cmd = c.CreateCommand())
+        {
+            cmd.CommandText = "PRAGMA table_info(acessos)";
+            using var r = cmd.ExecuteReader();
+            while (r.Read()) colunas.Add(r.GetString(1));
+        }
+        foreach (var col in new[] { "matricula", "funcao", "id_externo" })
+            if (!colunas.Contains(col)) Exec(c, $"ALTER TABLE acessos ADD COLUMN {col} TEXT");
     }
 
     public string Arquivo { get; }
@@ -151,9 +165,9 @@ public sealed class AcessosDb
         using var c = Abrir();
         using var cmd = c.CreateCommand();
         cmd.CommandText = """
-            INSERT INTO acessos (tipo, nome, sobrenome, identificacao, chave, reserva, uh, chegada, partida, documento, setor,
+            INSERT INTO acessos (tipo, nome, sobrenome, identificacao, chave, reserva, uh, chegada, partida, documento, setor, matricula, funcao, id_externo,
               voucher_id, voucher_codigo, voucher_valido_ate, remover_em, ultimo_visto, status, criado_em, criado_por, removido_em, motivo)
-            VALUES ($tipo, $nome, $sobrenome, $ident, $chave, $reserva, $uh, $chegada, $partida, $doc, $setor,
+            VALUES ($tipo, $nome, $sobrenome, $ident, $chave, $reserva, $uh, $chegada, $partida, $doc, $setor, $matricula, $funcao, $idext,
               $vid, $vcod, $vate, $remover, $visto, $status, $criado, $por, $removido, $motivo);
             SELECT last_insert_rowid();
             """;
@@ -168,7 +182,7 @@ public sealed class AcessosDb
         using var cmd = c.CreateCommand();
         cmd.CommandText = """
             UPDATE acessos SET tipo=$tipo, nome=$nome, sobrenome=$sobrenome, identificacao=$ident, chave=$chave, reserva=$reserva, uh=$uh,
-              chegada=$chegada, partida=$partida, documento=$doc, setor=$setor, voucher_id=$vid, voucher_codigo=$vcod, voucher_valido_ate=$vate,
+              chegada=$chegada, partida=$partida, documento=$doc, setor=$setor, matricula=$matricula, funcao=$funcao, id_externo=$idext, voucher_id=$vid, voucher_codigo=$vcod, voucher_valido_ate=$vate,
               remover_em=$remover, ultimo_visto=$visto, status=$status, criado_em=$criado, criado_por=$por, removido_em=$removido, motivo=$motivo
             WHERE id=$id
             """;
@@ -182,7 +196,7 @@ public sealed class AcessosDb
         void P(string n, object? v) => cmd.Parameters.AddWithValue(n, v ?? DBNull.Value);
         P("$tipo", a.Tipo.ToString()); P("$nome", a.Nome); P("$sobrenome", a.Sobrenome); P("$ident", a.Identificacao);
         P("$chave", a.Chave); P("$reserva", a.Reserva); P("$uh", a.Uh); P("$chegada", D(a.Chegada)); P("$partida", D(a.Partida));
-        P("$doc", a.Documento); P("$setor", a.Setor); P("$vid", a.VoucherId); P("$vcod", a.VoucherCodigo); P("$vate", T(a.VoucherValidoAte));
+        P("$doc", a.Documento); P("$setor", a.Setor); P("$matricula", a.Matricula); P("$funcao", a.Funcao); P("$idext", a.IdExterno); P("$vid", a.VoucherId); P("$vcod", a.VoucherCodigo); P("$vate", T(a.VoucherValidoAte));
         P("$remover", D(a.RemoverEm)); P("$visto", D(a.UltimoVisto)); P("$status", a.Status); P("$criado", T(a.CriadoEm));
         P("$por", a.CriadoPor); P("$removido", T(a.RemovidoEm)); P("$motivo", a.Motivo);
     }
@@ -197,7 +211,7 @@ public sealed class AcessosDb
             Nome = S("nome") ?? "", Sobrenome = S("sobrenome") ?? "", Identificacao = S("identificacao") ?? "",
             Chave = S("chave"), Reserva = S("reserva"), Uh = S("uh"),
             Chegada = PD(S("chegada")), Partida = PD(S("partida")),
-            Documento = S("documento"), Setor = S("setor"),
+            Documento = S("documento"), Setor = S("setor"), Matricula = S("matricula"), Funcao = S("funcao"), IdExterno = S("id_externo"),
             VoucherId = S("voucher_id"), VoucherCodigo = S("voucher_codigo"), VoucherValidoAte = PT(S("voucher_valido_ate")),
             RemoverEm = PD(S("remover_em")), UltimoVisto = PD(S("ultimo_visto")),
             Status = S("status") ?? StatusAcesso.Ativo, CriadoEm = PT(S("criado_em")) ?? DateTime.MinValue, CriadoPor = S("criado_por") ?? "",

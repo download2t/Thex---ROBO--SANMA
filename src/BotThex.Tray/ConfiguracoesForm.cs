@@ -9,6 +9,7 @@ internal sealed class ConfiguracoesForm : Form
     {
         Text = "Configurações do Robô THEx";
         Font = new Font("Segoe UI", 9.75f);
+        Icon = Visual.Robo;
         AutoScaleMode = AutoScaleMode.Dpi;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = MinimizeBox = false;

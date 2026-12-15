@@ -1,4 +1,4 @@
-using BotThex.Core.Acessos;
+﻿using BotThex.Core.Acessos;
 using BotThex.Core.Config;
 
 namespace BotThex.Tray;
@@ -11,6 +11,7 @@ internal sealed class UnifiForm : Form
         var ac = cfg.Acessos;
         Text = "Acessos ao Wi-Fi — configuração";
         Font = new Font("Segoe UI", 9.75f);
+        Icon = Visual.Robo;
         AutoScaleMode = AutoScaleMode.Dpi;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = MinimizeBox = false;

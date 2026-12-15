@@ -53,6 +53,7 @@ internal sealed class ProgressForm : Form
         _cfg = cfg;
         Text = "Robô THEx";
         Font = new Font("Segoe UI", 9.75f);
+        Icon = Visual.Robo;
         AutoScaleMode = AutoScaleMode.Dpi;
         StartPosition = FormStartPosition.Manual;
         Size = new Size(1180, 720);
@@ -108,11 +109,17 @@ internal sealed class ProgressForm : Form
             Dock = DockStyle.Left, Width = 176, FlowDirection = FlowDirection.TopDown, WrapContents = false,
             BackColor = Color.FromArgb(15, 23, 42), Padding = new Padding(0, 14, 0, 0),
         };
-        menu.Controls.Add(new Label
+        // Marca: ícone do robô (favicon) + nome
+        var marca = new FlowLayoutPanel { AutoSize = false, Width = 176, Height = 46, WrapContents = false, Padding = new Padding(14, 4, 0, 8), Margin = new Padding(0) };
+        marca.Controls.Add(new PictureBox
         {
-            Text = "Robô THEx", AutoSize = false, Width = 176, Height = 34, ForeColor = Color.White,
-            Font = new Font("Segoe UI", 12f, FontStyle.Bold), Padding = new Padding(16, 0, 0, 0), TextAlign = ContentAlignment.MiddleLeft,
+            Image = Visual.Tamanho(32).ToBitmap(), SizeMode = PictureBoxSizeMode.Zoom, Width = 28, Height = 28, Margin = new Padding(0, 2, 8, 0),
         });
+        marca.Controls.Add(new Label
+        {
+            Text = "Robô THEx", AutoSize = true, ForeColor = Color.White, Font = new Font("Segoe UI", 12f, FontStyle.Bold), Margin = new Padding(0, 5, 0, 0),
+        });
+        menu.Controls.Add(marca);
         _navRelatorios = ItemMenu("📄  Relatórios");
         _navAcessos = ItemMenu("📶  Acessos");
         menu.Controls.Add(_navRelatorios);
@@ -123,7 +130,8 @@ internal sealed class ProgressForm : Form
         Controls.Add(menu);
         MostrarPagina(Pagina.Relatorios);
 
-        Load += (_, _) => { split.SplitterDistance = Math.Max(120, split.Height - 170); AjustarColunas(); };
+        Visual.DivisaoInferior(split, 180, 120);
+        Load += (_, _) => AjustarColunas();
     }
 
     private static Button ItemMenu(string texto)
