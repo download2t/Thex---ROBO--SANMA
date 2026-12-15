@@ -81,7 +81,7 @@ switch (args.FirstOrDefault()?.ToLowerInvariant())
                 case "--envio": cfg.EnviarAoWebSanma = v is "auto" or "automatico"; break;
                 case "--relatorios":
                     var ids = v.Split(',', StringSplitOptions.TrimEntries);
-                    foreach (var r in cfg.Relatorios.Where(r => ReportParsers.Get(r.Id) is not null))
+                    foreach (var r in cfg.RelatoriosWebSanma.Where(r => ReportParsers.Get(r.Id) is not null))
                         r.Ativo = v == "todos" || ids.Contains(r.Id, StringComparer.OrdinalIgnoreCase);
                     break;
                 default: Console.WriteLine($"Opção desconhecida: {args[i]}"); return 1;
@@ -91,7 +91,7 @@ switch (args.FirstOrDefault()?.ToLowerInvariant())
         if (mudou) { cfg.SalvarPreferencias(); Console.WriteLine($"Gravado em {BotConfig.ArquivoLocal}"); cfg = BotConfig.Load(); }
         Console.WriteLine($"Automático: {(cfg.ModoAutomatico ? "ligado" : "desligado")} · horário {cfg.Horario:HH:mm} · dados de {cfg.DiasAtras} dia(s) antes");
         Console.WriteLine($"Envio ao WebSanma: {(cfg.EnviarAoWebSanma ? "automático" : "manual")} ({(BotThex.Core.Envio.WebSanmaCredencial.Configurado ? "configurado" : "não configurado")})");
-        Console.WriteLine($"Relatórios: {string.Join(", ", cfg.Relatorios.Where(r => r.Ativo).Select(r => r.Id))}");
+        Console.WriteLine($"Relatórios: {string.Join(", ", cfg.RelatoriosWebSanma.Where(r => r.Ativo).Select(r => r.Id))}");
         return 0;
     }
 
@@ -132,6 +132,74 @@ switch (args.FirstOrDefault()?.ToLowerInvariant())
         return rej + fal == 0 ? 0 : 1;
     }
 
+    // ---------------- Acessos (Wi-Fi / UniFi) ----------------
+
+    case "unifi-config":
+    {
+        Console.Write("Endereço do UDM (ex.: https://192.168.1.1): ");
+        var url = (Console.ReadLine() ?? "").Trim();
+        Console.Write("API key do UniFi: ");
+        var chave = LerSenha();
+        BotThex.Core.Acessos.UnifiCredencial.Save(url, chave);
+        Console.WriteLine("Gravado no Gerenciador de Credenciais do Windows.");
+        return 0;
+    }
+
+    case "unifi-testar":
+    case "unifi-sondar":
+    {
+        var cfg = BotConfig.Load();
+        using var u = BotThex.Core.Acessos.UnifiClient.Criar(cfg.Acessos);
+        Console.WriteLine(args[0] == "unifi-testar" ? await u.TestarAsync() : await u.SondarAsync());
+        return 0;
+    }
+
+    case "unifi-remover":
+        BotThex.Core.Acessos.UnifiCredencial.Delete();
+        Console.WriteLine("Configuração do UniFi removida.");
+        return 0;
+
+    case "acessos-simular" when args.Length == 1:
+    {
+        // Baixa Hóspedes na Casa do THEx e mostra o que faria (sem UniFi, sem gravar)
+        var cfg = BotConfig.Load();
+        var runner = new BotRunner(cfg) { GravarProgresso = false };
+        runner.Log += Console.WriteLine;
+        var snap = await runner.ExecutarAsync(new OpcoesExecucao(DateOnly.FromDateTime(DateTime.Today), ["hospedes-casa"], false, SimularAcessos: true));
+        return snap.Falhas == 0 ? 0 : 1;
+    }
+
+    case "acessos-simular" when args.Length >= 2:
+    {
+        // acessos-simular HospedesNaCasa.pdf → o que a sincronização faria (sem falar com o UniFi, sem gravar)
+        var cfg = BotConfig.Load();
+        var rel = ReportParsers.Get("hospedes-casa")!.Parse(args[1]);
+        var reservas = BotThex.Core.Reports.Especificos.HospedesCasaParser.Reservas(rel);
+        var r = await new BotThex.Core.Acessos.AcessosServico(cfg, Console.WriteLine).SincronizarHospedesAsync(reservas, DateTime.Now, simular: true);
+        Console.WriteLine($"{reservas.Count} reserva(s), {reservas.Sum(x => x.Hospedes.Count)} hóspede(s) no relatório.");
+        Console.WriteLine($"Simulação: {r}");
+        foreach (var a in r.Avisos.Concat(rel.Avisos)) Console.WriteLine($"AVISO: {a}");
+        return 0;
+    }
+
+    case "acessos-sincronizar":
+    {
+        // Baixa Hóspedes na Casa do THEx e sincroniza os vouchers (o mesmo que a bandeja faz a cada intervalo)
+        var cfg = BotConfig.Load();
+        var runner = new BotRunner(cfg) { GravarProgresso = false };
+        runner.Log += Console.WriteLine;
+        var snap = await runner.ExecutarAsync(new OpcoesExecucao(DateOnly.FromDateTime(DateTime.Today), ["hospedes-casa"], false));
+        return snap.Falhas == 0 ? 0 : 1;
+    }
+
+    case "acessos-coletar":
+    {
+        var cfg = BotConfig.Load();
+        var (ok, sem) = await new BotThex.Core.Acessos.AcessosServico(cfg, Console.WriteLine).ColetarConexoesAsync();
+        Console.WriteLine($"{ok} dispositivo(s) registrados em vouchers do robô · {sem} convidado(s) sem voucher reconhecido.");
+        return 0;
+    }
+
     case "envio-remover":
         BotThex.Core.Envio.WebSanmaCredencial.Delete();
         Console.WriteLine("Configuração de envio removida.");
@@ -151,6 +219,12 @@ switch (args.FirstOrDefault()?.ToLowerInvariant())
               enviar [ids] [--data dd/MM/aaaa] [--ate dd/MM/aaaa]
                                                          Envia os pendentes, ou os dados gravados das datas pedidas
               envio-remover                              Remove a configuração de envio
+              unifi-config | unifi-testar | unifi-remover
+                                                         Endereço + API key do UDM (Gerenciador de Credenciais) / testa / remove
+              unifi-sondar                               Mostra os campos que a API do UniFi devolve (sem valores)
+              acessos-simular <HospedesNaCasa.pdf>       O que a sincronização de vouchers faria (não altera nada)
+              acessos-sincronizar                        Baixa Hóspedes na Casa e cria/remove vouchers
+              acessos-coletar                            Registra os dispositivos conectados em cada voucher
             """);
         return 1;
 }

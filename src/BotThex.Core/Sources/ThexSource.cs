@@ -186,6 +186,8 @@ public static class ThexNavegacao
         ["analitico-notas"] = (c, _) => RelatorioPdfAsync(c, "Analítico de Notas", () => Periodo(c, "StartDate", "EndDate")),
         ["mudancas-uh"] = (c, _) => RelatorioPdfAsync(c, "Mudança de UH", () => Periodo(c, "InitialDate", "FinalDate")),
         ["governanca"] = (c, _) => RelatorioPdfAsync(c, "Governança", () => Task.CompletedTask),
+        // Acessos (Wi-Fi): foto do momento, sem filtro de data
+        ["hospedes-casa"] = (c, _) => RelatorioPdfAsync(c, "Hóspedes na Casa", () => Task.CompletedTask),
         // Saldo das Contas na Data — três recortes
         ["contas-avulsas"] = (c, _) => RelatorioPdfAsync(c, "Saldo das Contas", async () =>
         {

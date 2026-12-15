@@ -41,6 +41,10 @@ public sealed class BotConfig
     public string PastaBrutos => Path.Combine(PastaTrabalho, "brutos");
 
     public List<ReportDefinition> Relatorios { get; set; } = new();
+    public AcessosConfig Acessos { get; set; } = new();
+
+    /// <summary>Relatórios que vão para o WebSanma (os de Acessos rodam pela parte de Acessos).</summary>
+    public IEnumerable<ReportDefinition> RelatoriosWebSanma => Relatorios.Where(r => !r.ParaAcessos);
 
     public bool UsaThex => string.Equals(Fonte, "Thex", StringComparison.OrdinalIgnoreCase);
     public string PastaDownloads => Path.Combine(PastaTrabalho, "downloads");
@@ -65,6 +69,7 @@ public sealed class BotConfig
         raiz["EnviarAoWebSanma"] = EnviarAoWebSanma;
         raiz["TentativasPorRelatorio"] = TentativasPorRelatorio;
         raiz["Relatorios"] = JsonSerializer.SerializeToNode(Relatorios);
+        raiz["Acessos"] = JsonSerializer.SerializeToNode(Acessos);
         var tmp = ArquivoLocal + ".tmp";
         File.WriteAllText(tmp, raiz.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
         File.Move(tmp, ArquivoLocal, overwrite: true);
@@ -81,11 +86,25 @@ public sealed class BotConfig
         // Override local opcional (não versionado): só as chaves presentes substituem as do appsettings.json
         // (o instalador grava aqui as pastas do computador; atualizar o programa não apaga)
         var local = Path.Combine(Path.GetDirectoryName(path)!, "appsettings.Local.json");
+        var baseRelatorios = raiz["Relatorios"]?.Deserialize<List<ReportDefinition>>(opts) ?? new();
+        var baseAcessos = raiz["Acessos"]?.DeepClone();
         if (File.Exists(local))
             foreach (var (k, v) in System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(local), docOpts, parse)!.AsObject().ToList())
                 raiz[k] = v?.DeepClone();
 
         var cfg = raiz.Deserialize<BotConfig>(opts) ?? new BotConfig();
+        // Relatórios: a lista vem sempre do appsettings.json (versão nova do programa traz relatórios novos);
+        // do Local só vale o que o usuário escolheu (Ativo) para os que já existiam.
+        var escolhas = cfg.Relatorios.ToDictionary(r => r.Id, r => r.Ativo, StringComparer.OrdinalIgnoreCase);
+        foreach (var r in baseRelatorios)
+            if (escolhas.TryGetValue(r.Id, out var ativo)) r.Ativo = ativo;
+        cfg.Relatorios = baseRelatorios;
+        // Acessos: chaves novas do appsettings.json completam as do Local
+        if (baseAcessos is System.Text.Json.Nodes.JsonObject ba && raiz["Acessos"] is System.Text.Json.Nodes.JsonObject la && !ReferenceEquals(ba, la))
+        {
+            foreach (var (k, v) in la.ToList()) ba[k] = v?.DeepClone();
+            cfg.Acessos = ba.Deserialize<AcessosConfig>(opts) ?? new();
+        }
         // Permite %LOCALAPPDATA% etc. nas pastas
         cfg.PastaTrabalho = Environment.ExpandEnvironmentVariables(cfg.PastaTrabalho);
         cfg.PastaLocal = Environment.ExpandEnvironmentVariables(cfg.PastaLocal);
@@ -106,4 +125,29 @@ public sealed class ReportDefinition
     public bool Ativo { get; set; } = true;
     /// <summary>False para relatórios "foto do momento" (ex.: Governança), que não têm data de referência.</summary>
     public bool ValidarData { get; set; } = true;
+    /// <summary>"WebSanma" (padrão) ou "Acessos" (Hóspedes na Casa → vouchers do Wi-Fi; não grava JSON nem envia).</summary>
+    public string Destino { get; set; } = "WebSanma";
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool ParaAcessos => string.Equals(Destino, "Acessos", StringComparison.OrdinalIgnoreCase);
+}
+
+/// <summary>Acessos ao Wi-Fi (vouchers do hotspot UniFi) de hóspedes e funcionários.</summary>
+public sealed class AcessosConfig
+{
+    /// <summary>Liga a sincronização automática (Hóspedes na Casa → vouchers) a cada IntervaloMinutos.</summary>
+    public bool Ativo { get; set; }
+    public int IntervaloMinutos { get; set; } = 30;
+    /// <summary>Nome do site no UniFi (vazio = o primeiro/único).</summary>
+    public string SiteUniFi { get; set; } = "";
+    /// <summary>O UDM usa certificado próprio (autoassinado) na rede local.</summary>
+    public bool IgnorarCertificado { get; set; } = true;
+    /// <summary>Dias a mais na validade do voucher além do dia seguinte à partida (cobre prorrogação; o robô apaga no dia certo).</summary>
+    public int FolgaVoucherDias { get; set; } = 3;
+    public int ValidadeFuncionarioDias { get; set; } = 365;
+    /// <summary>Se o relatório vier com menos que este % dos hóspedes ativos, não remove ninguém por "sumiu do relatório".</summary>
+    public int ProtecaoQuedaPercentual { get; set; } = 50;
+    public int ColetarConexoesMinutos { get; set; } = 5;
+    public int DiasManterHistorico { get; set; } = 365;
+
+    public string Pasta(BotConfig cfg) => Path.Combine(cfg.PastaTrabalho, "acessos");
 }

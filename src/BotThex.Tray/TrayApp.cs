@@ -24,6 +24,13 @@ internal sealed class TrayApp : ApplicationContext
     private readonly ToolStripMenuItem _miAuto;
     private CancellationTokenSource? _cts;
     private Icon? _iconeAtual;
+    // Acessos (Wi-Fi): executor próprio (não mexe no andamento dos relatórios) + coleta de conexões
+    private readonly BotRunner _acessosRunner;
+    private readonly System.Windows.Forms.Timer _coletor;
+    private bool _sincronizandoAcessos, _coletando;
+    private DateTime? _ultimaSyncAcessos;
+    private string _ultimoResultadoAcessos = "";
+    private DateTime _proximaSyncAcessos = DateTime.Now.AddMinutes(1);
 
     public TrayApp()
     {
@@ -37,6 +44,12 @@ internal sealed class TrayApp : ApplicationContext
         _form.CancelarClicado += (_, _) => _cts?.Cancel();
         _form.ManualClicado += (_, _) => ExecucaoManual();
         _form.ConfigClicado += (_, _) => Configuracoes();
+        _form.Acessos.SincronizarClicado += (_, _) => SincronizarAcessos(manual: true);
+        _form.Acessos.ConfigurarClicado += (_, _) => ConfigurarAcessos();
+        _form.PaginaMudou += p => { if (p == ProgressForm.Pagina.Acessos) { AtualizarStatusAcessos(); _form.Acessos.Recarregar(); } };
+
+        _acessosRunner = new BotRunner(_cfg) { GravarProgresso = false };
+        _acessosRunner.Log += l => _form.Acessos.AdicionarLog(l);
 
         _miExecutar = new ToolStripMenuItem("Executar agora", null, (_, _) => ExecutarAgora());
         _miManual = new ToolStripMenuItem("Executar / enviar manualmente...", null, (_, _) => ExecucaoManual());
@@ -46,6 +59,9 @@ internal sealed class TrayApp : ApplicationContext
         menu.Items.Add(_miExecutar);
         menu.Items.Add(_miManual);
         menu.Items.Add(_miAuto);
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("Acessos ao Wi-Fi", null, (_, _) => MostrarJanela(ProgressForm.Pagina.Acessos));
+        menu.Items.Add("Sincronizar acessos agora", null, (_, _) => SincronizarAcessos(manual: true));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Configurações...", null, (_, _) => Configuracoes());
         menu.Items.Add("Configurar acesso ao THEx...", null, (_, _) => ConfigurarAcesso());
@@ -75,6 +91,11 @@ internal sealed class TrayApp : ApplicationContext
         _monitor.Start();
         MostrarUltimaExecucaoGravada();
 
+        _coletor = new System.Windows.Forms.Timer { Interval = Math.Max(2, _cfg.Acessos.ColetarConexoesMinutos) * 60_000 };
+        _coletor.Tick += (_, _) => ColetarConexoes();
+        _coletor.Start();
+        AtualizarStatusAcessos();
+
         if (_cfg.UsaThex && !CredentialStore.Exists())
             _icon.ShowBalloonTip(8000, "Robô THEx", "Configure o usuário do THEx: clique com o botão direito no ícone > Configurar acesso.", ToolTipIcon.Warning);
     }
@@ -102,6 +123,7 @@ internal sealed class TrayApp : ApplicationContext
 
     private void VerificarAgenda()
     {
+        VerificarAcessos();
         if (_runner.EmExecucao || _externoAtivo || _ocupado || !_cfg.ModoAutomatico) return;
         var agora = DateTime.Now;
         var horarioHoje = DateTime.Today.Add(_cfg.Horario.ToTimeSpan());
@@ -142,7 +164,8 @@ internal sealed class TrayApp : ApplicationContext
 
     private bool Ocupado()
     {
-        if (!_runner.EmExecucao && !_externoAtivo && !_ocupado && !_enviandoPendentes) return false;
+        if (!_runner.EmExecucao && !_externoAtivo && !_ocupado && !_enviandoPendentes && !_sincronizandoAcessos) return false;
+        if (_sincronizandoAcessos) _icon.ShowBalloonTip(4000, "Robô THEx", "Sincronização dos acessos ao Wi-Fi em andamento — tente de novo em instantes.", ToolTipIcon.Info);
         MostrarJanela();
         return true;
     }
@@ -236,7 +259,7 @@ internal sealed class TrayApp : ApplicationContext
         if (f.ShowDialog() != DialogResult.OK) return;
         _miAuto.Checked = _cfg.ModoAutomatico;
         MostrarOcioso();
-        _form.AdicionarLog($"{DateTime.Now:HH:mm:ss} Configurações salvas. {TextoAgenda()} Envio {(_cfg.EnviarAoWebSanma ? "automático" : "manual")}. {_cfg.Relatorios.Count(r => r.Ativo)} relatório(s).");
+        _form.AdicionarLog($"{DateTime.Now:HH:mm:ss} Configurações salvas. {TextoAgenda()} Envio {(_cfg.EnviarAoWebSanma ? "automático" : "manual")}. {_cfg.RelatoriosWebSanma.Count(r => r.Ativo)} relatório(s).");
     }
 
     private void AlternarAutomatico()
@@ -304,8 +327,9 @@ internal sealed class TrayApp : ApplicationContext
 
     // ---------- Ações do menu ----------
 
-    private void MostrarJanela()
+    private void MostrarJanela(ProgressForm.Pagina? pagina = null)
     {
+        if (pagina is not null) _form.MostrarPagina(pagina.Value);
         _form.Show();
         if (_form.WindowState == FormWindowState.Minimized) _form.WindowState = FormWindowState.Normal;
         _form.Activate();
@@ -362,9 +386,101 @@ internal sealed class TrayApp : ApplicationContext
             return;
         _cts?.Cancel();
         _agendador.Stop();
+        _coletor.Stop();
         _icon.Visible = false;
         _form.FecharDeVerdade();
         ExitThread();
+    }
+
+    // ---------- Acessos ao Wi-Fi ----------
+
+    private void VerificarAcessos()
+    {
+        if (!_cfg.Acessos.Ativo || !BotThex.Core.Acessos.UnifiCredencial.Configurado || !_cfg.UsaThex) return;
+        if (DateTime.Now < _proximaSyncAcessos) return;
+        // Relatórios têm prioridade: se o robô estiver ocupado, tenta de novo no próximo minuto
+        if (_runner.EmExecucao || _externoAtivo || _ocupado || _enviandoPendentes || _sincronizandoAcessos) return;
+        SincronizarAcessos(manual: false);
+    }
+
+    private void AtualizarStatusAcessos()
+    {
+        var ac = _cfg.Acessos;
+        string texto;
+        if (!BotThex.Core.Acessos.UnifiCredencial.Configurado) texto = "UniFi não configurado — clique em Configurar para informar o endereço do UDM e a API key.";
+        else if (_sincronizandoAcessos) texto = "Sincronizando: baixando Hóspedes na Casa do THEx e atualizando os vouchers…";
+        else
+        {
+            texto = ac.Ativo ? $"Sincronização automática a cada {ac.IntervaloMinutos} min" : "Sincronização automática desligada (use Sincronizar agora)";
+            if (_ultimaSyncAcessos is { } u) texto += $" · última {u:dd/MM HH:mm}: {_ultimoResultadoAcessos}";
+            if (ac.Ativo) texto += $" · próxima {_proximaSyncAcessos:HH:mm}";
+        }
+        _form.Acessos.DefinirStatus(texto, _sincronizandoAcessos);
+    }
+
+    private async void SincronizarAcessos(bool manual)
+    {
+        if (!BotThex.Core.Acessos.UnifiCredencial.Configurado) { if (manual) ConfigurarAcessos(); return; }
+        if (manual && Ocupado()) return;
+        if (_sincronizandoAcessos) return;
+        _sincronizandoAcessos = true;
+        _proximaSyncAcessos = DateTime.Now.AddMinutes(Math.Max(10, _cfg.Acessos.IntervaloMinutos));
+        if (manual) MostrarJanela(ProgressForm.Pagina.Acessos);
+        AtualizarStatusAcessos();
+        try
+        {
+            var snap = await Task.Run(() => _acessosRunner.ExecutarAsync(new OpcoesExecucao(DateOnly.FromDateTime(DateTime.Today), ["hospedes-casa"], false)));
+            var job = snap.Jobs.FirstOrDefault();
+            if (job?.Estado == EstadoJob.Realizado) _ultimoResultadoAcessos = job.Detalhe;
+            else
+            {
+                _ultimoResultadoAcessos = "não consegui baixar Hóspedes na Casa" + (job is null ? "" : $" ({job.Detalhe})");
+                // Mesmo sem o relatório, quem já passou da partida perde o acesso no dia certo
+                var servico = new BotThex.Core.Acessos.AcessosServico(_cfg, l => _form.Acessos.AdicionarLog(l));
+                var r = await Task.Run(() => servico.RemoverVencidosAsync(DateTime.Now));
+                if (r.Removidos > 0) _form.Acessos.AdicionarLog($"Acessos: {r.Removidos} voucher(s) vencido(s) removido(s) mesmo sem o relatório.");
+                _icon.ShowBalloonTip(6000, "Robô THEx — acessos ao Wi-Fi", "Não consegui atualizar os vouchers: " + _ultimoResultadoAcessos, ToolTipIcon.Warning);
+            }
+        }
+        catch (Exception ex)
+        {
+            _ultimoResultadoAcessos = $"erro: {ex.Message}";
+            _form.Acessos.AdicionarLog($"Acessos: {ex.Message}");
+        }
+        finally
+        {
+            _ultimaSyncAcessos = DateTime.Now;
+            _sincronizandoAcessos = false;
+            AtualizarStatusAcessos();
+            _form.Acessos.Recarregar();
+        }
+        ColetarConexoes();
+    }
+
+    private async void ColetarConexoes()
+    {
+        if (_coletando || !BotThex.Core.Acessos.UnifiCredencial.Configurado) return;
+        _coletando = true;
+        try
+        {
+            var servico = new BotThex.Core.Acessos.AcessosServico(_cfg);
+            await Task.Run(() => servico.ColetarConexoesAsync());
+            if (_form.Visible && _form.PaginaAtual == ProgressForm.Pagina.Acessos) _form.Acessos.Recarregar();
+        }
+        catch (Exception ex) { _form.Acessos.AdicionarLog($"Conexões: erro ao consultar o UniFi — {ex.Message}"); }
+        finally { _coletando = false; }
+    }
+
+    private void ConfigurarAcessos()
+    {
+        using var f = new UnifiForm(_cfg);
+        if (f.ShowDialog() != DialogResult.OK) return;
+        _proximaSyncAcessos = DateTime.Now.AddMinutes(1);
+        _form.Acessos.AdicionarLog(BotThex.Core.Acessos.UnifiCredencial.Configurado
+            ? $"Configuração salva. Sincronização automática {(_cfg.Acessos.Ativo ? $"ligada (a cada {_cfg.Acessos.IntervaloMinutos} min)" : "desligada")}."
+            : "UniFi removido deste computador.");
+        AtualizarStatusAcessos();
+        _form.Acessos.Recarregar();
     }
 
     // ---------- Ícone ----------

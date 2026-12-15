@@ -58,7 +58,7 @@ internal sealed class ConfiguracoesForm : Form
 
         // --- Relatórios ---
         var lista = new CheckedListBox { CheckOnClick = true, Width = 460, Height = 254, IntegralHeight = false, BorderStyle = BorderStyle.FixedSingle };
-        foreach (var r in cfg.Relatorios.Where(r => BotThex.Core.Reports.ReportParsers.Get(r.Id) is not null)) lista.Items.Add(new Item(r), r.Ativo);
+        foreach (var r in cfg.RelatoriosWebSanma.Where(r => BotThex.Core.Reports.ReportParsers.Get(r.Id) is not null)) lista.Items.Add(new Item(r), r.Ativo);
         var todos = new LinkLabel { Text = "Marcar todos", AutoSize = true };
         var nenhum = new LinkLabel { Text = "Desmarcar todos", AutoSize = true };
         todos.LinkClicked += (_, _) => { for (var i = 0; i < lista.Items.Count; i++) lista.SetItemChecked(i, true); };

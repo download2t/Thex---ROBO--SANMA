@@ -86,6 +86,43 @@ BotThex.Cli run rds,caixa --data 10/12/2026 --sem-envio
 BotThex.Cli enviar --data 10/12/2026                 # envia o que já foi baixado nesse dia
 ```
 
+## Acessos ao Wi-Fi (vouchers UniFi)
+
+A janela do robô tem um menu lateral: **Relatórios** (THEx → WebSanma) e **Acessos** (vouchers do hotspot do UDM Pro).
+
+- **Hóspedes:** a cada `Acessos.IntervaloMinutos` (padrão 30) o robô baixa *Hóspedes na Casa* do THEx e, para cada hóspede (reserva + nome), cria **um voucher** no hotspot, sem limite de dispositivos. O relatório só lista quem já fez check-in, por isso a sincronização roda o dia todo.
+  - **Remoção:** o voucher é apagado no **dia seguinte à partida** (sai dia 16 → apagado dia 17), e quem estiver conectado com ele cai.
+  - **Saída antecipada:** quem some do relatório perde o acesso no dia seguinte ao dia em que a saída foi percebida.
+  - **Prorrogação:** se a nova partida passar da validade do voucher, o robô gera um código novo.
+  - **Proteção:** se o relatório vier vazio ou com menos de `ProtecaoQuedaPercentual`% dos hóspedes ativos, o robô não remove ninguém por ausência.
+- **Funcionários:** cadastro manual (nome, documento, setor) em *Acessos > + Funcionário*. O voucher vale `ValidadeFuncionarioDias` (padrão 365) ou até alguém clicar em *Desativar*.
+- **Identificação:** cada acesso tem uma identificação `primeiro.ultimo` (`ana.rodrigues`, `ana.rodrigues2`…).
+  - **Nota no UniFi:** a nota do voucher leva o tipo, a reserva ou o setor e essa identificação.
+  - **Conexões:** a cada `ColetarConexoesMinutos` (padrão 5) o robô registra quais dispositivos (MAC, IP, horários) usam cada voucher.
+  - **Histórico:** criações, trocas e desativações ficam no histórico, com o usuário do Windows e o motivo.
+- **Painel:**
+  - **Busca:** nome, identificação, reserva, UH, voucher, documento ou setor.
+  - **Filtros:** tipo, situação e "só conectados agora".
+  - **Agrupamento:** por reserva (hóspedes) e por setor (funcionários).
+  - **Selecionado:** mostra dispositivos e histórico, e tem os botões *Copiar voucher*, *Trocar voucher* e *Desativar*.
+
+Configuração: *Acessos > Configurar...*. Pede o endereço do UDM (`https://…`), a API key (UniFi Network > Configurações > Integrações; usa a API oficial `…/proxy/network/integration/v1`), o site e o intervalo. A API key fica no Gerenciador de Credenciais (alvo `BotThex:UniFi`).
+
+LGPD: o registro (`dados\acessos\acessos.db`, SQLite) fica **só neste servidor** e nada disso vai ao WebSanma.
+- **Campos guardados:** nome, reserva, UH, datas, voucher e, para funcionários, documento e setor.
+- **Ficam de fora:** data de nascimento, e-mail e telefone que vêm no relatório. O PDF é apagado depois de lido.
+- **Documento:** aparece mascarado no painel.
+- **Guarda:** o histórico é apagado depois de `DiasManterHistorico` (padrão 365).
+
+```powershell
+BotThex.Cli unifi-config          # endereço + API key do UDM
+BotThex.Cli unifi-testar          # confere a conexão
+BotThex.Cli unifi-sondar          # campos que a API desta versão do UniFi devolve (sem valores)
+BotThex.Cli acessos-simular       # baixa Hóspedes na Casa e mostra o que faria (não cria nada)
+BotThex.Cli acessos-sincronizar   # baixa e cria/remove os vouchers
+BotThex.Cli acessos-coletar       # registra os dispositivos conectados
+```
+
 ## Instalar no servidor
 
 Gerar o instalador (na máquina de desenvolvimento):

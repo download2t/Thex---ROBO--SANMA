@@ -11,8 +11,16 @@ internal static class Program
             ApplicationConfiguration.Initialize();
             var cfg = BotThex.Core.Config.BotConfig.Load();
             Directory.CreateDirectory(args[1]);
+            // Acessos com dados FICTÍCIOS numa pasta de demonstração (não toca no registro real)
+            cfg.PastaTrabalho = Path.Combine(args[1], "demo");
+            var demo = new BotThex.Core.Acessos.AcessosServico(cfg);
+            if (demo.Db.Listar().Count == 0) DadosDemo(demo.Db);
+            var principal = new ProgressForm(cfg);
+            principal.MostrarPagina(ProgressForm.Pagina.Acessos);
+            principal.Acessos.Recarregar();
             foreach (var (nome, form) in new (string, Form)[]
-                     { ("configuracoes", new ConfiguracoesForm(cfg)), ("execucao-manual", new ExecucaoManualForm(cfg, true)) })
+                     { ("configuracoes", new ConfiguracoesForm(cfg)), ("execucao-manual", new ExecucaoManualForm(cfg, true)),
+                       ("acessos", principal), ("unifi", new UnifiForm(cfg)), ("funcionario", new FuncionarioForm(demo, 365)) })
             {
                 form.StartPosition = FormStartPosition.Manual;
                 form.Location = new Point(-5000, -5000);
@@ -36,5 +44,40 @@ internal static class Program
 
         ApplicationConfiguration.Initialize();
         Application.Run(new TrayApp());
+    }
+
+    /// <summary>Pessoas inventadas, só para as capturas de tela.</summary>
+    private static void DadosDemo(BotThex.Core.Acessos.AcessosDb db)
+    {
+        var hoje = DateOnly.FromDateTime(DateTime.Today);
+        var n = 0;
+        void H(string reserva, string uh, string nome, string sobrenome, int chegou, int sai, string codigo)
+        {
+            var a = new BotThex.Core.Acessos.Acesso
+            {
+                Tipo = BotThex.Core.Acessos.TipoAcesso.Hospede, Nome = nome, Sobrenome = sobrenome,
+                Identificacao = BotThex.Core.Acessos.AcessosServico.Identificacao(nome, sobrenome), Chave = $"{reserva}|{n++}",
+                Reserva = reserva, Uh = uh, Chegada = hoje.AddDays(chegou), Partida = hoje.AddDays(sai), RemoverEm = hoje.AddDays(sai + 1),
+                UltimoVisto = hoje, VoucherId = Guid.NewGuid().ToString(), VoucherCodigo = codigo, CriadoEm = DateTime.Now.AddDays(chegou), CriadoPor = "robô",
+            };
+            db.Inserir(a);
+            db.Evento("Voucher criado", a.Id, $"Hóspede {a.Identificacao} · reserva {reserva} · UH {uh} · voucher {a.CodigoFormatado}");
+        }
+        H("DEMO00001-00001", "0402", "Ana Paula", "Rodrigues", -2, 1, "4827130956");
+        H("DEMO00001-00001", "0402", "Carlos", "Rodrigues", -2, 1, "5521093847");
+        H("DEMO00002-00001", "0311", "Marina", "Souza Lima", -1, 2, "7730194625");
+        H("DEMO00003-00001", "0215", "João", "Pereira", 0, 3, "1092847563");
+        H("DEMO00003-00001", "0215", "Luiza", "Pereira", 0, 3, "3348105729");
+        H("DEMO00003-00001", "0215", "Pedro", "Pereira", 0, 3, "9902817364");
+        var f = new BotThex.Core.Acessos.Acesso
+        {
+            Tipo = BotThex.Core.Acessos.TipoAcesso.Funcionario, Nome = "Fernanda", Sobrenome = "Alves", Identificacao = "fernanda.alves",
+            Documento = "123.456.789-00", Setor = "Recepção", RemoverEm = hoje.AddDays(300), VoucherId = Guid.NewGuid().ToString(),
+            VoucherCodigo = "6610293847", CriadoEm = DateTime.Now.AddDays(-65), CriadoPor = "ti",
+        };
+        db.Inserir(f);
+        db.RegistrarConexao(f.Id, "aa:bb:cc:00:11:22", "10.0.20.31", "Celular Fernanda", DateTime.Now.AddHours(-3), DateTime.Now, TimeSpan.FromMinutes(15));
+        db.RegistrarConexao(1, "aa:bb:cc:33:44:55", "10.0.20.57", "iPhone", DateTime.Now.AddHours(-1), DateTime.Now, TimeSpan.FromMinutes(15));
+        db.RegistrarConexao(1, "aa:bb:cc:66:77:88", "10.0.20.58", "Notebook", DateTime.Now.AddMinutes(-20), DateTime.Now, TimeSpan.FromMinutes(15));
     }
 }

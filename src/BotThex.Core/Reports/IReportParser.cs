@@ -53,6 +53,9 @@ public static class ReportParsers
         new Especificos.SaldoContasParser("contas-pendentes"),
         new Especificos.SaldoContasParser("contingencia"),
         new Especificos.GovernancaParser(),
+
+        // Acessos (Wi-Fi): não vai para o WebSanma
+        new Especificos.HospedesCasaParser(),
     }.ToDictionary(p => p.ReportId, StringComparer.OrdinalIgnoreCase);
 
     public static IReportParser? Get(string reportId) => All.GetValueOrDefault(reportId);

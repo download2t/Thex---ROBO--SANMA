@@ -18,3 +18,8 @@ estado.json
 # Overrides locais
 config/appsettings.Local.json
 brutos/
+
+# Registro de acessos ao Wi-Fi (dados pessoais)
+*.db
+*.db-wal
+*.db-shm

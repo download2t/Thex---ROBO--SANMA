@@ -39,6 +39,15 @@ internal sealed class ProgressForm : Form
     public event EventHandler? ManualClicado;
     public event EventHandler? ConfigClicado;
 
+    public enum Pagina { Relatorios, Acessos }
+    /// <summary>Menu lateral > Acessos (vouchers do Wi-Fi).</summary>
+    public AcessosPanel Acessos { get; }
+    public event Action<Pagina>? PaginaMudou;
+    private readonly Panel _paginaRelatorios;
+    private readonly Button _navRelatorios;
+    private readonly Button _navAcessos;
+    public Pagina PaginaAtual { get; private set; } = Pagina.Relatorios;
+
     public ProgressForm(BotConfig cfg)
     {
         _cfg = cfg;
@@ -46,8 +55,8 @@ internal sealed class ProgressForm : Form
         Font = new Font("Segoe UI", 9.75f);
         AutoScaleMode = AutoScaleMode.Dpi;
         StartPosition = FormStartPosition.Manual;
-        Size = new Size(820, 600);
-        MinimumSize = new Size(480, 380);
+        Size = new Size(1180, 720);
+        MinimumSize = new Size(720, 480);
         BackColor = Color.White;
         ShowInTaskbar = true;
         PosicionarPertoDoRelogio();
@@ -87,9 +96,62 @@ internal sealed class ProgressForm : Form
         raiz.Controls.Add(split);
         raiz.Controls.Add(botoes);
         raiz.Controls.Add(cabecalho);
-        Controls.Add(raiz);
+        _paginaRelatorios = raiz;
+
+        // Menu lateral: Relatórios (THEx → WebSanma) | Acessos (Wi-Fi)
+        Acessos = new AcessosPanel(cfg) { Visible = false };
+        var conteudo = new Panel { Dock = DockStyle.Fill };
+        conteudo.Controls.Add(raiz);
+        conteudo.Controls.Add(Acessos);
+        var menu = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Left, Width = 176, FlowDirection = FlowDirection.TopDown, WrapContents = false,
+            BackColor = Color.FromArgb(15, 23, 42), Padding = new Padding(0, 14, 0, 0),
+        };
+        menu.Controls.Add(new Label
+        {
+            Text = "Robô THEx", AutoSize = false, Width = 176, Height = 34, ForeColor = Color.White,
+            Font = new Font("Segoe UI", 12f, FontStyle.Bold), Padding = new Padding(16, 0, 0, 0), TextAlign = ContentAlignment.MiddleLeft,
+        });
+        _navRelatorios = ItemMenu("📄  Relatórios");
+        _navAcessos = ItemMenu("📶  Acessos");
+        menu.Controls.Add(_navRelatorios);
+        menu.Controls.Add(_navAcessos);
+        _navRelatorios.Click += (_, _) => MostrarPagina(Pagina.Relatorios);
+        _navAcessos.Click += (_, _) => MostrarPagina(Pagina.Acessos);
+        Controls.Add(conteudo);
+        Controls.Add(menu);
+        MostrarPagina(Pagina.Relatorios);
 
         Load += (_, _) => { split.SplitterDistance = Math.Max(120, split.Height - 170); AjustarColunas(); };
+    }
+
+    private static Button ItemMenu(string texto)
+    {
+        var b = new Button
+        {
+            Text = texto, Width = 176, Height = 42, FlatStyle = FlatStyle.Flat, TextAlign = ContentAlignment.MiddleLeft,
+            Padding = new Padding(14, 0, 0, 0), Margin = new Padding(0), ForeColor = Color.FromArgb(203, 213, 225),
+            Font = new Font("Segoe UI", 10.5f), Cursor = Cursors.Hand,
+        };
+        b.FlatAppearance.BorderSize = 0;
+        b.FlatAppearance.MouseOverBackColor = Color.FromArgb(30, 41, 59);
+        return b;
+    }
+
+    public void MostrarPagina(Pagina p)
+    {
+        PaginaAtual = p;
+        _paginaRelatorios.Visible = p == Pagina.Relatorios;
+        Acessos.Visible = p == Pagina.Acessos;
+        foreach (var (b, sel) in new[] { (_navRelatorios, p == Pagina.Relatorios), (_navAcessos, p == Pagina.Acessos) })
+        {
+            b.BackColor = sel ? Color.FromArgb(37, 99, 235) : Color.FromArgb(15, 23, 42);
+            b.ForeColor = sel ? Color.White : Color.FromArgb(203, 213, 225);
+            b.FlatAppearance.MouseOverBackColor = sel ? Color.FromArgb(37, 99, 235) : Color.FromArgb(30, 41, 59);
+        }
+        Text = p == Pagina.Relatorios ? "Robô THEx — Relatórios" : "Robô THEx — Acessos ao Wi-Fi";
+        PaginaMudou?.Invoke(p);
     }
 
     private void PosicionarPertoDoRelogio()
@@ -107,7 +169,7 @@ internal sealed class ProgressForm : Form
 
     public void MostrarOcioso(DateTime? proxima, string fonte)
     {
-        var ativos = _cfg.Relatorios.Where(r => r.Ativo).ToList();
+        var ativos = _cfg.RelatoriosWebSanma.Where(r => r.Ativo).ToList();
         _titulo.Text = proxima is null ? "Robô THEx — automático desligado" : "Robô THEx — aguardando";
         _etapa.Text = (proxima is null ? "Só executa quando você mandar" : $"Próxima execução: {proxima:dd/MM/yyyy HH:mm} (dados de {proxima.Value.AddDays(-_cfg.DiasAtras):dd/MM})")
                       + $" · Fonte: {fonte}";

@@ -50,6 +50,9 @@ public sealed class BotRunner(BotConfig cfg, Func<IReportSource>? sourceFactory 
 
     public bool EmExecucao { get { lock (_lock) return _emExecucao; } }
 
+    /// <summary>False = não grava o progresso.json (sincronização de acessos não substitui o andamento dos relatórios na bandeja).</summary>
+    public bool GravarProgresso { get; init; } = true;
+
     public RunSnapshot Snapshot()
     {
         lock (_lock) return new RunSnapshot(_inicio, _data, _etapa, _emExecucao, _jobs.ToList());
@@ -72,9 +75,10 @@ public sealed class BotRunner(BotConfig cfg, Func<IReportSource>? sourceFactory 
     {
         var data = op.Data;
         var relatorios = op.Relatorios is null
-            ? cfg.Relatorios.Where(r => r.Ativo).ToList()
+            ? cfg.RelatoriosWebSanma.Where(r => r.Ativo).ToList()
             : cfg.Relatorios.Where(r => op.Relatorios.Contains(r.Id, StringComparer.OrdinalIgnoreCase)).ToList();
         var enviar = op.Enviar ?? cfg.EnviarAoWebSanma;
+        _simularAcessos = op.SimularAcessos;
         lock (_lock)
         {
             if (_emExecucao) throw new InvalidOperationException("Já existe uma execução em andamento.");
@@ -94,7 +98,8 @@ public sealed class BotRunner(BotConfig cfg, Func<IReportSource>? sourceFactory 
         await using var source = (sourceFactory ?? (() => ReportSourceFactory.Create(cfg)))();
         Escrever($"Fonte: {source.Nome}");
         _envio = null; _envioIndisponivel = false; _enviados = 0; _envioPendentes = 0; _recusados = 0;
-        if (!enviar) Escrever("Envio ao WebSanma desligado nesta execução — dados só gravados no PC (envie depois pelo menu 'Executar / enviar manualmente').");
+        if (relatorios.All(r => r.ParaAcessos)) { /* acessos: nada vai para o WebSanma */ }
+        else if (!enviar) Escrever("Envio ao WebSanma desligado nesta execução — dados só gravados no PC (envie depois pelo menu 'Executar / enviar manualmente').");
         else if (!WebSanmaCredencial.Configurado) Escrever("Envio ao WebSanma não configurado — dados só gravados no PC.");
         else
         {
@@ -182,6 +187,8 @@ public sealed class BotRunner(BotConfig cfg, Func<IReportSource>? sourceFactory 
                 var parser = ReportParsers.Get(rel.Id)
                     ?? throw new NotSupportedException($"Leitor do relatório '{rel.Nome}' ainda não implementado.");
 
+                if (rel.ParaAcessos && !_simularAcessos && !Acessos.UnifiCredencial.Configurado)
+                    throw new NotSupportedException("UniFi não configurado (Acessos > Configurar UniFi).");
                 await source.PrepararAsync(Passo, ct);
                 arquivo = await source.BaixarAsync(rel, _data, Passo, ct);
 
@@ -191,6 +198,18 @@ public sealed class BotRunner(BotConfig cfg, Func<IReportSource>? sourceFactory 
                 // No THEx pedimos a data: se veio outra, o filtro falhou → tenta de novo
                 if (source.ApagarArquivoDepois && rel.ValidarData && resultado.DataReferencia != _data)
                     throw new ReportFormatException($"Relatório veio com data {resultado.DataReferencia:dd/MM/yyyy}, esperado {_data:dd/MM/yyyy}.");
+
+                if (rel.ParaAcessos)
+                {
+                    // Hóspedes na Casa → vouchers do Wi-Fi. Não grava JSON nem envia (dados pessoais ficam só no registro local).
+                    Passo("Sincronizando acessos ao Wi-Fi");
+                    var servico = new Acessos.AcessosServico(cfg, Escrever);
+                    var sync = await servico.SincronizarHospedesAsync(Reports.Especificos.HospedesCasaParser.Reservas(resultado), DateTime.Now, _simularAcessos, ct);
+                    foreach (var a in sync.Avisos) Escrever($"{rel.Nome}: AVISO — {a}");
+                    Atualizar(rel.Id, j => j with { Estado = EstadoJob.Realizado, Tentativa = t, Detalhe = sync.ToString(), Fim = DateTime.Now });
+                    Escrever($"{rel.Nome}: REALIZADO → {(_simularAcessos ? "[simulação] " : "")}{sync} · {Reports.Especificos.HospedesCasaParser.Reservas(resultado).Sum(x => x.Hospedes.Count)} hóspede(s) no relatório");
+                    return true;
+                }
 
                 Passo("Gravando dados");
                 var saida = JsonOutput.Save(resultado, cfg.PastaSaida);
@@ -237,6 +256,7 @@ public sealed class BotRunner(BotConfig cfg, Func<IReportSource>? sourceFactory 
 
     // ---------------- Envio ao WebSanma ----------------
 
+    private bool _simularAcessos;
     private WebSanmaEnvio? _envio;
     private bool _envioIndisponivel;
     private int _enviados, _envioPendentes, _recusados;
@@ -289,7 +309,7 @@ public sealed class BotRunner(BotConfig cfg, Func<IReportSource>? sourceFactory 
     {
         var s = Snapshot();
         string[] log; lock (_logRecente) log = _logRecente.ToArray();
-        ProgressoArquivo.Gravar(cfg, s, log);
+        if (GravarProgresso) ProgressoArquivo.Gravar(cfg, s, log);
         Mudou?.Invoke(s);
     }
 
@@ -313,4 +333,4 @@ public sealed class BotRunner(BotConfig cfg, Func<IReportSource>? sourceFactory 
 }
 
 /// <summary>O que executar: data de referência (null = hoje − DiasAtras), relatórios (null = os ativos) e se envia ao WebSanma (null = configuração).</summary>
-public sealed record OpcoesExecucao(DateOnly? Data = null, IReadOnlyCollection<string>? Relatorios = null, bool? Enviar = null);
+public sealed record OpcoesExecucao(DateOnly? Data = null, IReadOnlyCollection<string>? Relatorios = null, bool? Enviar = null, bool SimularAcessos = false);
