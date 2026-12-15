@@ -27,12 +27,13 @@ internal sealed class ImportarFuncionariosForm : Form
     private readonly Button _modelo = new() { Text = "Salvar modelo...", AutoSize = true };
     private readonly Button _importar = new() { Text = "Importar marcados", AutoSize = true, Enabled = false };
     private readonly Button _salvarLista = new() { Text = "Salvar lista de vouchers...", AutoSize = true, Enabled = false };
+    private readonly Button _imprimir = new() { Text = "Imprimir vouchers...", AutoSize = true, Enabled = false };
     private readonly Button _fechar = new() { Text = "Fechar", AutoSize = true, DialogResult = DialogResult.OK };
     private readonly List<(LinhaImportacao Linha, Acesso? Criado, string? Erro)> _resultado = new();
 
     public int Importados { get; private set; }
 
-    public ImportarFuncionariosForm(AcessosServico servico, int validadePadrao, bool escolherAoAbrir = true)
+    public ImportarFuncionariosForm(AcessosServico servico, int validadePadrao, bool escolherAoAbrir = true, BotThex.Core.Config.BotConfig? cfg = null)
     {
         _servico = servico;
         Text = "Importar funcionários da planilha";
@@ -59,7 +60,7 @@ internal sealed class ImportarFuncionariosForm : Form
         };
         var rodape = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, WrapContents = true, Padding = new Padding(0, 8, 0, 0) };
         rodape.Controls.AddRange([new Label { Text = "Válido por", AutoSize = true, Margin = new Padding(3, 7, 3, 3) }, _dias,
-            new Label { Text = "dias", AutoSize = true, Margin = new Padding(3, 7, 12, 3) }, _importar, _barra, _salvarLista, _modelo, _fechar]);
+            new Label { Text = "dias", AutoSize = true, Margin = new Padding(3, 7, 12, 3) }, _importar, _barra, _imprimir, _salvarLista, _modelo, _fechar]);
 
         Controls.Add(_lista);
         Controls.Add(_resumo);
@@ -72,6 +73,14 @@ internal sealed class ImportarFuncionariosForm : Form
         _modelo.Click += (_, _) => SalvarModelo();
         _importar.Click += async (_, _) => await ImportarAsync();
         _salvarLista.Click += (_, _) => SalvarLista();
+        _imprimir.Visible = cfg is not null;
+        _imprimir.Click += (_, _) =>
+        {
+            var criados = _resultado.Where(r => r.Criado is not null).Select(r => r.Criado!).ToList();
+            if (criados.Count == 0 || cfg is null) return;
+            using var f = new ImprimirVouchersForm(cfg, _servico, criados, $"{criados.Count} importado(s)");
+            f.ShowDialog(this);
+        };
         _lista.ItemChecked += (_, _) => AtualizarBotao();
         CancelButton = _fechar;
         if (escolherAoAbrir) Shown += (_, _) => Escolher();
@@ -177,11 +186,11 @@ internal sealed class ImportarFuncionariosForm : Form
         Importados += ok;
         _barra.Visible = false;
         _escolher.Enabled = _fechar.Enabled = _dias.Enabled = true;
-        _salvarLista.Enabled = ok > 0;
+        _salvarLista.Enabled = _imprimir.Enabled = _resultado.Any(r => r.Criado is not null);
         AtualizarBotao();
         _resumo.ForeColor = erros == 0 ? Verde : Vermelho;
         _resumo.Text = $"{ok} voucher(s) criado(s)" + (erros > 0 ? $" · {erros} erro(s) — veja a coluna Situação" : "") +
-                       ". Use \"Salvar lista de vouchers\" para entregar os códigos.";
+                       ". Use \"Imprimir vouchers\" ou \"Salvar lista de vouchers\" para entregar os códigos.";
     }
 
     /// <summary>CSV com nome, setor e código de cada voucher criado (para imprimir/entregar).</summary>

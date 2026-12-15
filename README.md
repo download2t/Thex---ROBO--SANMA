@@ -104,6 +104,15 @@ A janela do robô tem um menu lateral: **Relatórios** (THEx → WebSanma) e **A
     - **Lista de vouchers:** depois da importação, *Salvar lista de vouchers* gera um CSV com nome, setor e código para entregar. Guarde em local restrito.
     - **Reimportar:** importar a planilha atualizada não duplica ninguém. O robô reconhece a pessoa pelo Id, pela matrícula, pelo CPF ou por nome + setor. Quem foi importado antes e saiu da planilha aparece como aviso, para desativar pelo painel.
     - **Modelo:** *Salvar modelo...* gera uma planilha em branco no formato certo.
+- **Imprimir vouchers para entregar:** no painel *Acessos* há três jeitos.
+  - **Uma pessoa:** selecione a linha e clique em *Imprimir...* (ou Ctrl+P).
+  - **Várias pessoas:** selecione com Ctrl ou Shift e clique em *Imprimir N...*.
+  - **Reserva ou setor inteiro:** selecione qualquer pessoa e clique em *Imprimir reserva* (para funcionários, *Imprimir setor*). Entram todos os ativos daquela reserva ou setor, mesmo os escondidos pelo filtro.
+  - **Formatos:** folha A4 com 6 cartões para recortar, ou cupom de 80 mm (um por pessoa) para impressora térmica de recepção.
+  - **Conteúdo do voucher:** logo, nome do hotel, nome da pessoa, UH e reserva (ou setor e função), código em destaque, nome da rede, validade e instruções em português e inglês. CPF não é impresso.
+  - **Rede Wi-Fi:** preencha o nome da rede uma vez na própria tela de impressão; as opções ficam salvas.
+  - **Atalhos:** também dá para imprimir logo depois de cadastrar um funcionário ou de importar a planilha.
+  - **Histórico:** cada impressão fica registrada no histórico do acesso.
 - **Identificação:** cada acesso tem uma identificação `primeiro.ultimo` (`ana.rodrigues`, `ana.rodrigues2`…).
   - **Nota no UniFi:** a nota do voucher leva o tipo, a reserva ou o setor e essa identificação.
   - **Conexões:** a cada `ColetarConexoesMinutos` (padrão 5) o robô registra quais dispositivos (MAC, IP, horários) usam cada voucher.

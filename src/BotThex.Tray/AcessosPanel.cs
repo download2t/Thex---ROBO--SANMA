@@ -27,7 +27,7 @@ internal sealed class AcessosPanel : UserControl
     private readonly CheckBox _soConectados = new() { Text = "Só conectados agora", AutoSize = true, Margin = new Padding(8, 6, 3, 3) };
     private readonly ListView _lista = new()
     {
-        Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, MultiSelect = false, HideSelection = false,
+        Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, MultiSelect = true, HideSelection = false,
         BorderStyle = BorderStyle.FixedSingle, Font = new Font("Segoe UI", 10f), ShowGroups = true,
     };
     private readonly Label _detalhe = new() { AutoSize = true, MaximumSize = new Size(900, 0), Margin = new Padding(0, 0, 0, 6) };
@@ -46,6 +46,8 @@ internal sealed class AcessosPanel : UserControl
     private readonly Button _btCopiar = Botao("Copiar voucher");
     private readonly Button _btTrocar = Botao("Trocar voucher...");
     private readonly Button _btDesativar = Botao("Desativar...");
+    private readonly Button _btImprimir = Botao("🖨  Imprimir...");
+    private readonly Button _btImprimirGrupo = Botao("Imprimir reserva");
 
     private List<Acesso> _todos = new();
     private Dictionary<long, int> _conectados = new();
@@ -92,7 +94,7 @@ internal sealed class AcessosPanel : UserControl
 
         // Detalhe do selecionado
         var acoesItem = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Margin = new Padding(0) };
-        acoesItem.Controls.AddRange([_btCopiar, _btTrocar, _btDesativar]);
+        acoesItem.Controls.AddRange([_btImprimir, _btImprimirGrupo, _btCopiar, _btTrocar, _btDesativar]);
         var abas = new TabControl { Dock = DockStyle.Fill };
         abas.TabPages.Add(Aba("Dispositivos", _dispositivos));
         abas.TabPages.Add(Aba("Histórico", _historico));
@@ -131,6 +133,27 @@ internal sealed class AcessosPanel : UserControl
         _btCopiar.Click += (_, _) => { if (Selecionado() is { VoucherCodigo: not null } a) Clipboard.SetText(a.CodigoFormatado); };
         _btTrocar.Click += async (_, _) => await TrocarAsync();
         _btDesativar.Click += async (_, _) => await DesativarAsync();
+        _btImprimir.Click += (_, _) => ImprimirSelecionados();
+        _btImprimirGrupo.Click += (_, _) => ImprimirGrupo();
+
+        // Botão direito na lista
+        var menu = new ContextMenuStrip();
+        var mImprimir = menu.Items.Add("Imprimir voucher(s) selecionado(s)...", null, (_, _) => ImprimirSelecionados());
+        var mGrupo = menu.Items.Add("Imprimir a reserva inteira...", null, (_, _) => ImprimirGrupo());
+        var mCopiar = menu.Items.Add("Copiar voucher", null, (_, _) => _btCopiar.PerformClick());
+        menu.Opening += (_, e) =>
+        {
+            if (_lista.SelectedItems.Count == 0) { e.Cancel = true; return; }
+            mImprimir.Text = _lista.SelectedItems.Count == 1 ? "Imprimir voucher..." : $"Imprimir {_lista.SelectedItems.Count} vouchers...";
+            mGrupo.Text = _btImprimirGrupo.Text + "...";
+            mImprimir.Enabled = _btImprimir.Enabled; mGrupo.Enabled = _btImprimirGrupo.Enabled; mCopiar.Enabled = _btCopiar.Enabled;
+        };
+        _lista.ContextMenuStrip = menu;
+        _lista.KeyDown += (_, e) =>
+        {
+            if (e.Control && e.KeyCode == Keys.P) { ImprimirSelecionados(); e.Handled = true; }
+            if (e.Control && e.KeyCode == Keys.A) { foreach (ListViewItem i in _lista.Items) i.Selected = true; e.Handled = true; }
+        };
         MostrarSelecionado();
     }
 
@@ -240,8 +263,22 @@ internal sealed class AcessosPanel : UserControl
     private void MostrarSelecionado()
     {
         var a = Selecionado();
-        _btCopiar.Enabled = a?.VoucherCodigo is not null;
-        _btTrocar.Enabled = _btDesativar.Enabled = a is { EstaAtivo: true } && UnifiCredencial.Configurado;
+        var varios = _lista.SelectedItems.Count > 1;
+        _btCopiar.Enabled = a?.VoucherCodigo is not null && !varios;
+        _btTrocar.Enabled = _btDesativar.Enabled = a is { EstaAtivo: true } && !varios && UnifiCredencial.Configurado;
+        var imprimiveis = SelecionadosImprimiveis().Count;
+        _btImprimir.Enabled = imprimiveis > 0;
+        _btImprimir.Text = imprimiveis > 1 ? $"🖨  Imprimir {imprimiveis}..." : "🖨  Imprimir...";
+        _btImprimirGrupo.Text = a?.Tipo == TipoAcesso.Funcionario ? "Imprimir setor" : "Imprimir reserva";
+        _btImprimirGrupo.Enabled = a is not null && DoGrupo(a).Count > 0;
+        if (varios)
+        {
+            _dispositivos.Items.Clear();
+            _historico.Items.Clear();
+            _detalhe.ForeColor = SystemColors.WindowText;
+            _detalhe.Text = $"{_lista.SelectedItems.Count} acessos selecionados ({imprimiveis} ativo(s) com voucher para imprimir).";
+            return;
+        }
         _dispositivos.Items.Clear();
         _historico.Items.Clear();
         if (a is null) { _detalhe.Text = "Selecione um acesso para ver o voucher, os dispositivos e o histórico."; _detalhe.ForeColor = Cinza; return; }
@@ -266,10 +303,51 @@ internal sealed class AcessosPanel : UserControl
 
     // ---------------- Ações ----------------
 
+    // ---------------- Impressão ----------------
+
+    private static bool Imprimivel(Acesso a) => a.EstaAtivo && !string.IsNullOrEmpty(a.VoucherCodigo);
+
+    private List<Acesso> SelecionadosImprimiveis() =>
+        _lista.SelectedItems.Cast<ListViewItem>().Select(i => i.Tag).OfType<Acesso>().Where(Imprimivel).ToList();
+
+    /// <summary>Todos os ativos da mesma reserva (hóspede) ou do mesmo setor (funcionário), mesmo os escondidos pelo filtro.</summary>
+    private List<Acesso> DoGrupo(Acesso a)
+    {
+        try
+        {
+            return Servico.Db.Ativos(a.Tipo)
+                .Where(x => Imprimivel(x) && (a.Tipo == TipoAcesso.Hospede ? x.Reserva == a.Reserva : string.Equals(x.Setor, a.Setor, StringComparison.OrdinalIgnoreCase)))
+                .OrderBy(x => x.Sobrenome).ThenBy(x => x.Nome).ToList();
+        }
+        catch { return new(); }
+    }
+
+    private void ImprimirSelecionados()
+    {
+        var lista = SelecionadosImprimiveis();
+        if (lista.Count == 0) return;
+        Imprimir(lista, lista.Count == 1 ? lista[0].NomeCompleto : $"{lista.Count} selecionados");
+    }
+
+    private void ImprimirGrupo()
+    {
+        if (Selecionado() is not { } a) return;
+        var lista = DoGrupo(a);
+        if (lista.Count == 0) return;
+        Imprimir(lista, a.Tipo == TipoAcesso.Hospede ? $"reserva {a.Reserva} (UH {a.Uh})" : $"setor {a.Setor}");
+    }
+
+    private void Imprimir(List<Acesso> lista, string descricao)
+    {
+        using var f = new ImprimirVouchersForm(_cfg, Servico, lista, descricao);
+        f.ShowDialog(FindForm());
+        if (f.Impressos > 0) { AdicionarLog($"Impressos {f.Impressos} voucher(s): {descricao}"); MostrarSelecionado(); }
+    }
+
     private void NovoFuncionario()
     {
         if (!UnifiCredencial.Configurado) { ConfigurarClicado?.Invoke(this, EventArgs.Empty); return; }
-        using var f = new FuncionarioForm(Servico, _cfg.Acessos.ValidadeFuncionarioDias);
+        using var f = new FuncionarioForm(Servico, _cfg.Acessos.ValidadeFuncionarioDias, _cfg);
         f.ShowDialog(FindForm());
         if (f.Criado is null) return;
         AdicionarLog($"Funcionário cadastrado: {f.Criado.Identificacao} ({f.Criado.Setor}) · voucher {f.Criado.CodigoFormatado}");
@@ -280,7 +358,7 @@ internal sealed class AcessosPanel : UserControl
     private void ImportarPlanilha()
     {
         if (!UnifiCredencial.Configurado) { ConfigurarClicado?.Invoke(this, EventArgs.Empty); return; }
-        using var f = new ImportarFuncionariosForm(Servico, _cfg.Acessos.ValidadeFuncionarioDias);
+        using var f = new ImportarFuncionariosForm(Servico, _cfg.Acessos.ValidadeFuncionarioDias, cfg: _cfg);
         f.ShowDialog(FindForm());
         if (f.Importados == 0) return;
         AdicionarLog($"Planilha importada: {f.Importados} funcionário(s) com voucher novo.");

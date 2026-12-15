@@ -7,7 +7,7 @@ internal sealed class FuncionarioForm : Form
 {
     public Acesso? Criado { get; private set; }
 
-    public FuncionarioForm(AcessosServico servico, int validadePadrao)
+    public FuncionarioForm(AcessosServico servico, int validadePadrao, BotThex.Core.Config.BotConfig? cfg = null)
     {
         Text = "Novo acesso de funcionário";
         Font = new Font("Segoe UI", 9.75f);
@@ -42,6 +42,13 @@ internal sealed class FuncionarioForm : Form
         };
         var criar = new Button { Text = "Criar voucher", AutoSize = true };
         var copiar = new Button { Text = "Copiar código", AutoSize = true, Visible = false };
+        var imprimir = new Button { Text = "Imprimir...", AutoSize = true, Visible = false };
+        imprimir.Click += (_, _) =>
+        {
+            if (Criado is null || cfg is null) return;
+            using var f = new ImprimirVouchersForm(cfg, servico, [Criado], Criado.NomeCompleto);
+            f.ShowDialog(this);
+        };
         var fechar = new Button { Text = "Cancelar", AutoSize = true, DialogResult = DialogResult.Cancel };
 
         void Mostrar(string msg, bool erro)
@@ -60,6 +67,7 @@ internal sealed class FuncionarioForm : Form
                 Mostrar($"Acesso criado: {Criado.Identificacao} · {Criado.Setor} · válido até {Criado.RemoverEm:dd/MM/yyyy}. Entregue o código ao colaborador:", erro: false);
                 codigo.Text = Criado.CodigoFormatado;
                 codigo.Visible = copiar.Visible = true;
+                imprimir.Visible = cfg is not null;
                 nome.Enabled = documento.Enabled = matricula.Enabled = funcao.Enabled = setor.Enabled = dias.Enabled = false;
                 criar.Visible = false;
                 fechar.Text = "Fechar";
@@ -84,6 +92,7 @@ internal sealed class FuncionarioForm : Form
         botoes.Controls.Add(fechar);
         botoes.Controls.Add(criar);
         botoes.Controls.Add(copiar);
+        botoes.Controls.Add(imprimir);
         layout.Controls.Add(botoes);
         Controls.Add(layout);
         AcceptButton = criar;

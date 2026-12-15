@@ -148,6 +148,15 @@ public sealed class AcessosConfig
     public int ProtecaoQuedaPercentual { get; set; } = 50;
     public int ColetarConexoesMinutos { get; set; } = 5;
     public int DiasManterHistorico { get; set; } = 365;
+    // Impressão dos vouchers (Acessos > Imprimir)
+    /// <summary>Nome que sai no topo do voucher impresso.</summary>
+    public string NomeHotel { get; set; } = "Sanma Hotel";
+    /// <summary>Nome da rede Wi-Fi do hotspot (aparece no voucher). Vazio = não mostra.</summary>
+    public string RedeWifi { get; set; } = "";
+    /// <summary>"A4" (6 cartões por folha, para recortar) ou "Cupom" (80 mm, um por pessoa — impressora térmica).</summary>
+    public string FormatoImpressao { get; set; } = "A4";
+    /// <summary>Instruções em português e inglês no voucher.</summary>
+    public bool ImprimirEmIngles { get; set; } = true;
 
     public string Pasta(BotConfig cfg) => Path.Combine(cfg.PastaTrabalho, "acessos");
 }

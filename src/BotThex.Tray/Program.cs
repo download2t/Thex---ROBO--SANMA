@@ -20,7 +20,7 @@ internal static class Program
             principal.Acessos.Recarregar();
             foreach (var (nome, form) in new (string, Form)[]
                      { ("configuracoes", new ConfiguracoesForm(cfg)), ("execucao-manual", new ExecucaoManualForm(cfg, true)),
-                       ("acessos", principal), ("unifi", new UnifiForm(cfg)), ("funcionario", new FuncionarioForm(demo, 365)), ("importar", ImportarDemo(demo, cfg)) })
+                       ("acessos", principal), ("unifi", new UnifiForm(cfg)), ("funcionario", new FuncionarioForm(demo, 365)), ("importar", ImportarDemo(demo, cfg)), ("imprimir", new ImprimirVouchersForm(cfg, demo, demo.Db.Ativos(BotThex.Core.Acessos.TipoAcesso.Hospede).Where(a => a.Reserva == "DEMO00003-00001").ToList(), "reserva DEMO00003-00001 (UH 0215)", salvarPreferencias: false)) })
             {
                 form.StartPosition = FormStartPosition.Manual;
                 form.Location = new Point(-5000, -5000);
@@ -32,6 +32,27 @@ internal static class Program
                 bmp.Save(Path.Combine(args[1], nome + ".png"));
                 form.Close();
             }
+            // Vouchers impressos (páginas da prévia em PNG): a reserva de 3 pessoas em A4 e em cupom
+            cfg.Acessos.RedeWifi = "Hotel-Hospedes";
+            var reserva = demo.Db.Ativos(BotThex.Core.Acessos.TipoAcesso.Hospede).Where(a => a.Reserva == "DEMO00003-00001").ToList();
+            foreach (var formato in new[] { "A4", "Cupom" })
+            {
+                cfg.Acessos.FormatoImpressao = formato;
+                using var doc = new VoucherImpressao(reserva, cfg.Acessos);
+                var ctl = new System.Drawing.Printing.PreviewPrintController();
+                doc.PrintController = ctl;
+                doc.Print();
+                var paginas = ctl.GetPreviewPageInfo();
+                for (var i = 0; i < Math.Min(paginas.Length, 1); i++)
+                {
+                    var img = paginas[i].Image;
+                    var escala = formato == "A4" ? 1.0 : 2.0;
+                    using var bmp = new Bitmap((int)(paginas[i].PhysicalSize.Width * escala), (int)(paginas[i].PhysicalSize.Height * escala));
+                    using (var g = Graphics.FromImage(bmp)) { g.Clear(Color.White); g.DrawImage(img, 0, 0, bmp.Width, bmp.Height); }
+                    bmp.Save(Path.Combine(args[1], $"voucher-{formato.ToLowerInvariant()}.png"));
+                }
+            }
+            cfg.Acessos.FormatoImpressao = "A4";
             // Fluxo real: abre em Relatórios e só depois troca para Acessos, em dois tamanhos de janela
             foreach (var (nome, tam) in new[] { ("fluxo", new Size(1176, 745)), ("fluxo-pequena", new Size(900, 560)) })
             {
