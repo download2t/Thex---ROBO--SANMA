@@ -538,15 +538,26 @@ public static class ThexNavegacao
     {
         c.Etapa("Aguardando relatório carregar");
         var t = c.Cfg.TimeoutPassoSeg * 3000;
-        await frame.Locator("[title='Export To']").First.WaitForAsync(new() { Timeout = t });
-        await frame.WaitForFunctionAsync("""
+        // Espera o documento ficar pronto OU o THEx responder com erro (JSON {"code","message","detailedMessage"}
+        // no lugar do visualizador) — nesse caso falha na hora com a mensagem da TOTVS, sem esperar o tempo limite.
+        var resultado = await frame.WaitForFunctionAsync("""
             () => {
+              const txt = (document.body && document.body.innerText) || '';
+              if (/"detailedMessage"\s*:/.test(txt) || /^\s*\{\s*"code"\s*:/.test(txt)) {
+                const m = txt.match(/"message"\s*:\s*"([^"]*)"/);
+                const d = txt.match(/"detailedMessage"\s*:\s*"([^"]*)"/);
+                return 'ERRO|' + [m && m[1], d && d[1]].filter(Boolean).join(' — ');
+              }
+              if (!document.querySelector("[title='Export To']")) return false;
               const p = document.querySelector('.dxrd-preview-progress');
               const ocupado = p && p.offsetParent !== null;
               const pager = [...document.querySelectorAll('.dx-texteditor-input')].map(e => e.value).find(v => /^\d+ \D+ \d+$/.test(v || ''));
-              return !ocupado && pager && !/ 0$/.test(pager);
+              return !ocupado && pager && !/ 0$/.test(pager) ? 'OK' : false;
             }
-            """, null, new() { Timeout = t, PollingInterval = 500 });
+            """, null, new() { Timeout = t * 2, PollingInterval = 500 });
+        var estado = await resultado.JsonValueAsync<string>();
+        if (estado.StartsWith("ERRO|"))
+            throw new InvalidOperationException($"O THEx devolveu erro ao gerar o relatório (falha no servidor da TOTVS): {estado[5..]}");
     }
 
     /// <summary>DevExpress: Export To > PDF, dentro do frame do visualizador.</summary>

@@ -141,8 +141,13 @@ internal sealed class ProgressForm : Form
         _btCancelar.Enabled = s.EmExecucao;
 
         _lista.BeginUpdate();
-        while (_lista.Items.Count < s.Jobs.Count) _lista.Items.Add(new ListViewItem(new[] { "", "", "", "" }));
-        while (_lista.Items.Count > s.Jobs.Count) _lista.Items.RemoveAt(_lista.Items.Count - 1);
+        if (_lista.Items.Count != s.Jobs.Count)
+        {
+            // Recria a lista quando muda a quantidade (ex.: tinha os 12 relatórios e a execução manual tem só 2).
+            // Remover itens um a um deixava a ListView rolada para além do fim e as linhas não apareciam.
+            _lista.Items.Clear();
+            for (var i = 0; i < s.Jobs.Count; i++) _lista.Items.Add(new ListViewItem(new[] { "", "", "", "" }));
+        }
         for (var i = 0; i < s.Jobs.Count; i++)
         {
             var j = s.Jobs[i];
