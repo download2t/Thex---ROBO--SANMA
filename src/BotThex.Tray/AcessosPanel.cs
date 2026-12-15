@@ -27,7 +27,7 @@ internal sealed class AcessosPanel : UserControl
     private readonly CheckBox _soConectados = new() { Text = "Só conectados agora", AutoSize = true, Margin = new Padding(8, 6, 3, 3) };
     private readonly ListView _lista = new()
     {
-        Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, MultiSelect = true, HideSelection = false,
+        Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, MultiSelect = true, HideSelection = false, CheckBoxes = true,
         BorderStyle = BorderStyle.FixedSingle, Font = new Font("Segoe UI", 10f), ShowGroups = true,
     };
     private readonly Label _detalhe = new() { AutoSize = true, MaximumSize = new Size(900, 0), Margin = new Padding(0, 0, 0, 6) };
@@ -38,11 +38,11 @@ internal sealed class AcessosPanel : UserControl
         Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, WordWrap = false,
         Font = new Font("Consolas", 9f), BackColor = Color.FromArgb(248, 250, 252), BorderStyle = BorderStyle.FixedSingle,
     };
-    private readonly Button _btSync = Botao("⟳  Sincronizar agora");
-    private readonly Button _btFuncionario = Botao("+  Funcionário...");
-    private readonly Button _btImportar = Botao("Importar planilha...");
-    private readonly Button _btAtualizar = Botao("Atualizar");
-    private readonly Button _btConfig = Botao("Configurar...");
+    private readonly CheckBox _marcarTodos = new() { Text = "Marcar todos", AutoSize = true, Margin = new Padding(3, 7, 10, 3) };
+    /// <summary>Ids marcados nas caixinhas (sobrevive à busca/filtro).</summary>
+    private readonly HashSet<long> _marcados = new();
+    private bool _reconstruindo;
+    private bool _atualizando;
     private readonly Button _btCopiar = Botao("Copiar voucher");
     private readonly Button _btTrocar = Botao("Trocar voucher...");
     private readonly Button _btDesativar = Botao("Desativar...");
@@ -53,6 +53,9 @@ internal sealed class AcessosPanel : UserControl
     private Dictionary<long, int> _conectados = new();
 
     public event EventHandler? SincronizarClicado;
+    /// <summary>Sincronização em andamento (o menu lateral desabilita "Sincronizar agora").</summary>
+    public bool Ocupado { get; private set; }
+    public event EventHandler? OcupadoMudou;
     public event EventHandler? ConfigurarClicado;
     /// <summary>Ação manual terminou (funcionário criado, voucher trocado...): a bandeja atualiza os dados.</summary>
     public event EventHandler? Alterado;
@@ -77,8 +80,6 @@ internal sealed class AcessosPanel : UserControl
         // Cabeçalho + barra de ações + filtros
         var textos = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false, Dock = DockStyle.Top, Margin = new Padding(0) };
         textos.Controls.AddRange([_titulo, _status, _resumo]);
-        var acoes = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, Margin = new Padding(0) };
-        acoes.Controls.AddRange([_btSync, _btFuncionario, _btImportar, _btAtualizar, _btConfig]);
         var filtros = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, Padding = new Padding(0, 6, 0, 6) };
         // Cada rótulo fica junto do seu campo: em janela estreita o par inteiro passa para a linha de baixo
         static FlowLayoutPanel Par(Control rotulo, Control campo)
@@ -94,7 +95,7 @@ internal sealed class AcessosPanel : UserControl
 
         // Detalhe do selecionado
         var acoesItem = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Margin = new Padding(0) };
-        acoesItem.Controls.AddRange([_btImprimir, _btImprimirGrupo, _btCopiar, _btTrocar, _btDesativar]);
+        acoesItem.Controls.AddRange([_marcarTodos, _btImprimir, _btImprimirGrupo, _btCopiar, _btTrocar, _btDesativar]);
         var abas = new TabControl { Dock = DockStyle.Fill };
         abas.TabPages.Add(Aba("Dispositivos", _dispositivos));
         abas.TabPages.Add(Aba("Histórico", _historico));
@@ -112,7 +113,6 @@ internal sealed class AcessosPanel : UserControl
         var raiz = new Panel { Dock = DockStyle.Fill, Padding = new Padding(16, 12, 16, 12) };
         raiz.Controls.Add(split);
         raiz.Controls.Add(filtros);
-        raiz.Controls.Add(acoes);
         raiz.Controls.Add(textos);
         Controls.Add(raiz);
         Visual.DivisaoInferior(split, 250, 140);
@@ -125,11 +125,27 @@ internal sealed class AcessosPanel : UserControl
         _soConectados.CheckedChanged += (_, _) => Filtrar();
         _lista.SelectedIndexChanged += (_, _) => MostrarSelecionado();
 
-        _btSync.Click += (s, e) => SincronizarClicado?.Invoke(this, e);
-        _btConfig.Click += (s, e) => ConfigurarClicado?.Invoke(this, e);
-        _btAtualizar.Click += async (_, _) => await AtualizarConexoesAsync();
-        _btFuncionario.Click += (_, _) => NovoFuncionario();
-        _btImportar.Click += (_, _) => ImportarPlanilha();
+        _lista.ItemChecked += (_, e) =>
+        {
+            if (_reconstruindo || e.Item.Tag is not Acesso a) return;
+            if (e.Item.Checked) _marcados.Add(a.Id); else _marcados.Remove(a.Id);
+            MostrarSelecionado();
+        };
+        _marcarTodos.CheckedChanged += (_, _) =>
+        {
+            if (_reconstruindo) return;
+            _reconstruindo = true;
+            _lista.BeginUpdate();
+            foreach (ListViewItem i in _lista.Items)
+                if (i.Tag is Acesso a)
+                {
+                    i.Checked = _marcarTodos.Checked;
+                    if (_marcarTodos.Checked) _marcados.Add(a.Id); else _marcados.Remove(a.Id);
+                }
+            _lista.EndUpdate();
+            _reconstruindo = false;
+            MostrarSelecionado();
+        };
         _btCopiar.Click += (_, _) => { if (Selecionado() is { VoucherCodigo: not null } a) Clipboard.SetText(a.CodigoFormatado); };
         _btTrocar.Click += async (_, _) => await TrocarAsync();
         _btDesativar.Click += async (_, _) => await DesativarAsync();
@@ -143,8 +159,8 @@ internal sealed class AcessosPanel : UserControl
         var mCopiar = menu.Items.Add("Copiar voucher", null, (_, _) => _btCopiar.PerformClick());
         menu.Opening += (_, e) =>
         {
-            if (_lista.SelectedItems.Count == 0) { e.Cancel = true; return; }
-            mImprimir.Text = _lista.SelectedItems.Count == 1 ? "Imprimir voucher..." : $"Imprimir {_lista.SelectedItems.Count} vouchers...";
+            if (_lista.SelectedItems.Count == 0 && _marcados.Count == 0) { e.Cancel = true; return; }
+            mImprimir.Text = _btImprimir.Text.Replace("🖨  ", "");
             mGrupo.Text = _btImprimirGrupo.Text + "...";
             mImprimir.Enabled = _btImprimir.Enabled; mGrupo.Enabled = _btImprimirGrupo.Enabled; mCopiar.Enabled = _btCopiar.Enabled;
         };
@@ -164,7 +180,9 @@ internal sealed class AcessosPanel : UserControl
     public void DefinirStatus(string texto, bool ocupado)
     {
         _status.Text = texto;
-        _btSync.Enabled = !ocupado;
+        if (Ocupado == ocupado) return;
+        Ocupado = ocupado;
+        OcupadoMudou?.Invoke(this, EventArgs.Empty);
     }
 
     public void AdicionarLog(string linha)
@@ -197,17 +215,24 @@ internal sealed class AcessosPanel : UserControl
         Filtrar();
     }
 
-    private async Task AtualizarConexoesAsync()
+    // ---------------- Ações do menu lateral ----------------
+
+    public void Sincronizar() => SincronizarClicado?.Invoke(this, EventArgs.Empty);
+    public void Configurar() => ConfigurarClicado?.Invoke(this, EventArgs.Empty);
+
+    /// <summary>Consulta no UniFi quem está conectado agora e relê o registro.</summary>
+    public async Task AtualizarConexoesAsync()
     {
         if (!UnifiCredencial.Configurado) { Recarregar(); return; }
-        _btAtualizar.Enabled = false;
+        if (_atualizando) return;
+        _atualizando = true;
         try
         {
             var (ok, sem) = await Task.Run(() => Servico.ColetarConexoesAsync());
             AdicionarLog($"Conexões: {ok} dispositivo(s) em vouchers do robô" + (sem > 0 ? $" · {sem} convidado(s) sem voucher reconhecido" : ""));
         }
         catch (Exception ex) { AdicionarLog($"Conexões: erro ao consultar o UniFi — {ex.Message}"); }
-        finally { _btAtualizar.Enabled = true; Recarregar(); }
+        finally { _atualizando = false; Recarregar(); }
     }
 
     // ---------------- Lista ----------------
@@ -225,6 +250,7 @@ internal sealed class AcessosPanel : UserControl
             .ToList();
 
         var selecionado = Selecionado()?.Id;
+        _reconstruindo = true;
         _lista.BeginUpdate();
         _lista.Items.Clear();
         _lista.Groups.Clear();
@@ -251,10 +277,13 @@ internal sealed class AcessosPanel : UserControl
                 a.EstaAtivo ? "Ativo" : "Removido",
                 con > 0 ? $"● {con}" : "",
             }, g) { Tag = a, ForeColor = !a.EstaAtivo ? Cinza : con > 0 ? Verde : SystemColors.WindowText };
+            it.Checked = _marcados.Contains(a.Id);
             _lista.Items.Add(it);
             if (a.Id == selecionado) it.Selected = true;
         }
         _lista.EndUpdate();
+        _marcarTodos.Checked = _lista.Items.Count > 0 && _lista.Items.Cast<ListViewItem>().All(i => i.Checked);
+        _reconstruindo = false;
         MostrarSelecionado();
     }
 
@@ -266,9 +295,16 @@ internal sealed class AcessosPanel : UserControl
         var varios = _lista.SelectedItems.Count > 1;
         _btCopiar.Enabled = a?.VoucherCodigo is not null && !varios;
         _btTrocar.Enabled = _btDesativar.Enabled = a is { EstaAtivo: true } && !varios && UnifiCredencial.Configurado;
-        var imprimiveis = SelecionadosImprimiveis().Count;
+        var marcados = Marcados().Count;
+        var imprimiveis = ParaImprimir().Count;
         _btImprimir.Enabled = imprimiveis > 0;
-        _btImprimir.Text = imprimiveis > 1 ? $"🖨  Imprimir {imprimiveis}..." : "🖨  Imprimir...";
+        _btImprimir.Text = marcados > 0 ? $"🖨  Imprimir {imprimiveis} marcado(s)..." : imprimiveis > 1 ? $"🖨  Imprimir {imprimiveis}..." : "🖨  Imprimir...";
+        if (marcados > 0 && !varios)
+        {
+            _detalhe.ForeColor = Azul;
+            _detalhe.Text = $"{marcados} marcado(s) para imprimir ({imprimiveis} ativo(s) com voucher). Clique em \"Imprimir marcados\" ou desmarque em \"Marcar todos\".";
+            if (a is null) { _dispositivos.Items.Clear(); _historico.Items.Clear(); _btCopiar.Enabled = false; return; }
+        }
         _btImprimirGrupo.Text = a?.Tipo == TipoAcesso.Funcionario ? "Imprimir setor" : "Imprimir reserva";
         _btImprimirGrupo.Enabled = a is not null && DoGrupo(a).Count > 0;
         if (varios)
@@ -307,8 +343,12 @@ internal sealed class AcessosPanel : UserControl
 
     private static bool Imprimivel(Acesso a) => a.EstaAtivo && !string.IsNullOrEmpty(a.VoucherCodigo);
 
-    private List<Acesso> SelecionadosImprimiveis() =>
-        _lista.SelectedItems.Cast<ListViewItem>().Select(i => i.Tag).OfType<Acesso>().Where(Imprimivel).ToList();
+    private List<Acesso> Marcados() => _todos.Where(a => _marcados.Contains(a.Id)).ToList();
+
+    /// <summary>O que o botão Imprimir imprime: os marcados nas caixinhas; sem marcados, as linhas selecionadas.</summary>
+    private List<Acesso> ParaImprimir() =>
+        (_marcados.Count > 0 ? Marcados() : _lista.SelectedItems.Cast<ListViewItem>().Select(i => i.Tag).OfType<Acesso>().ToList())
+        .Where(Imprimivel).OrderBy(a => a.Tipo).ThenBy(a => a.Tipo == TipoAcesso.Hospede ? a.Reserva : a.Setor).ThenBy(a => a.Sobrenome).ThenBy(a => a.Nome).ToList();
 
     /// <summary>Todos os ativos da mesma reserva (hóspede) ou do mesmo setor (funcionário), mesmo os escondidos pelo filtro.</summary>
     private List<Acesso> DoGrupo(Acesso a)
@@ -324,9 +364,9 @@ internal sealed class AcessosPanel : UserControl
 
     private void ImprimirSelecionados()
     {
-        var lista = SelecionadosImprimiveis();
+        var lista = ParaImprimir();
         if (lista.Count == 0) return;
-        Imprimir(lista, lista.Count == 1 ? lista[0].NomeCompleto : $"{lista.Count} selecionados");
+        Imprimir(lista, lista.Count == 1 ? lista[0].NomeCompleto : _marcados.Count > 0 ? $"{lista.Count} marcados" : $"{lista.Count} selecionados");
     }
 
     private void ImprimirGrupo()
@@ -344,7 +384,7 @@ internal sealed class AcessosPanel : UserControl
         if (f.Impressos > 0) { AdicionarLog($"Impressos {f.Impressos} voucher(s): {descricao}"); MostrarSelecionado(); }
     }
 
-    private void NovoFuncionario()
+    public void NovoFuncionario()
     {
         if (!UnifiCredencial.Configurado) { ConfigurarClicado?.Invoke(this, EventArgs.Empty); return; }
         using var f = new FuncionarioForm(Servico, _cfg.Acessos.ValidadeFuncionarioDias, _cfg);
@@ -355,7 +395,7 @@ internal sealed class AcessosPanel : UserControl
         Alterado?.Invoke(this, EventArgs.Empty);
     }
 
-    private void ImportarPlanilha()
+    public void ImportarPlanilha()
     {
         if (!UnifiCredencial.Configurado) { ConfigurarClicado?.Invoke(this, EventArgs.Empty); return; }
         using var f = new ImportarFuncionariosForm(Servico, _cfg.Acessos.ValidadeFuncionarioDias, cfg: _cfg);

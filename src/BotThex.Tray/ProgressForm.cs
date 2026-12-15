@@ -27,11 +27,18 @@ internal sealed class ProgressForm : Form
         Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, WordWrap = false,
         Font = new Font("Consolas", 9f), BackColor = Color.FromArgb(248, 250, 252), BorderStyle = BorderStyle.FixedSingle,
     };
-    private readonly Button _btExecutar = new() { Text = "▶  Executar agora", AutoSize = true, Padding = new Padding(8, 2, 8, 2) };
-    private readonly Button _btCancelar = new() { Text = "Cancelar", AutoSize = true, Enabled = false, Padding = new Padding(8, 2, 8, 2) };
-    private readonly Button _btPasta = new() { Text = "Abrir pasta de dados", AutoSize = true, Padding = new Padding(8, 2, 8, 2) };
-    private readonly Button _btManual = new() { Text = "Executar / enviar manualmente...", AutoSize = true, Padding = new Padding(8, 2, 8, 2) };
-    private readonly Button _btConfig = new() { Text = "Configurações...", AutoSize = true, Padding = new Padding(8, 2, 8, 2) };
+    // Ações de Relatórios: ficam no menu lateral (segundo nível), não na página
+    private const int LarguraMenu = 196;
+    private static readonly Color FundoMenu = Color.FromArgb(15, 23, 42);
+    private static readonly Color FundoSubmenu = Color.FromArgb(11, 17, 32);
+    private readonly Button _btExecutar = SubItem("▶   Executar agora");
+    private readonly Button _btManual = SubItem("⇄   Executar / enviar...");
+    private readonly Button _btCancelar = SubItem("■   Cancelar execução");
+    private readonly Button _btConfig = SubItem("⚙   Configurações");
+    private readonly Button _btPasta = SubItem("📁  Pasta de dados");
+    private readonly FlowLayoutPanel _subRelatorios = Submenu();
+    private readonly FlowLayoutPanel _subAcessos = Submenu();
+    private readonly Button _btSincronizar = SubItem("⟳   Sincronizar agora");
     private bool _fecharDeVerdade;
 
     public event EventHandler? ExecutarClicado;
@@ -79,8 +86,9 @@ internal sealed class ProgressForm : Form
         cabecalho.Controls.Add(_barra, 0, 1);
         cabecalho.SetColumnSpan(_barra, 2);
 
-        var botoes = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, FlowDirection = FlowDirection.LeftToRight, Padding = new Padding(0, 8, 0, 0), WrapContents = true };
-        botoes.Controls.AddRange(new Control[] { _btExecutar, _btManual, _btCancelar, _btConfig, _btPasta });
+        _btCancelar.Visible = false;
+        _btCancelar.ForeColor = Color.FromArgb(252, 165, 165);
+        _subRelatorios.Controls.AddRange([_btExecutar, _btManual, _btCancelar, _btConfig, _btPasta]);
         _btManual.Click += (s, e) => ManualClicado?.Invoke(this, e);
         _btConfig.Click += (s, e) => ConfigClicado?.Invoke(this, e);
         _btExecutar.Click += (s, e) => ExecutarClicado?.Invoke(this, e);
@@ -95,7 +103,6 @@ internal sealed class ProgressForm : Form
 
         var raiz = new Panel { Dock = DockStyle.Fill, Padding = new Padding(16, 12, 16, 12) };
         raiz.Controls.Add(split);
-        raiz.Controls.Add(botoes);
         raiz.Controls.Add(cabecalho);
         _paginaRelatorios = raiz;
 
@@ -106,11 +113,11 @@ internal sealed class ProgressForm : Form
         conteudo.Controls.Add(Acessos);
         var menu = new FlowLayoutPanel
         {
-            Dock = DockStyle.Left, Width = 176, FlowDirection = FlowDirection.TopDown, WrapContents = false,
-            BackColor = Color.FromArgb(15, 23, 42), Padding = new Padding(0, 14, 0, 0),
+            Dock = DockStyle.Left, Width = LarguraMenu, FlowDirection = FlowDirection.TopDown, WrapContents = false,
+            BackColor = FundoMenu, Padding = new Padding(0, 14, 0, 0),
         };
         // Marca: ícone do robô (favicon) + nome
-        var marca = new FlowLayoutPanel { AutoSize = false, Width = 176, Height = 46, WrapContents = false, Padding = new Padding(14, 4, 0, 8), Margin = new Padding(0) };
+        var marca = new FlowLayoutPanel { AutoSize = false, Width = LarguraMenu, Height = 46, WrapContents = false, Padding = new Padding(14, 4, 0, 8), Margin = new Padding(0) };
         marca.Controls.Add(new PictureBox
         {
             Image = Visual.Tamanho(32).ToBitmap(), SizeMode = PictureBoxSizeMode.Zoom, Width = 28, Height = 28, Margin = new Padding(0, 2, 8, 0),
@@ -122,8 +129,27 @@ internal sealed class ProgressForm : Form
         menu.Controls.Add(marca);
         _navRelatorios = ItemMenu("📄  Relatórios");
         _navAcessos = ItemMenu("📶  Acessos");
+        // Ações de Acessos
+        var btFuncionario = SubItem("＋  Novo funcionário");
+        var btImportar = SubItem("⇪   Importar planilha");
+        var btConexoes = SubItem("↻   Atualizar conexões");
+        var btUnifi = SubItem("⚙   Configurar UniFi");
+        _subAcessos.Controls.AddRange([_btSincronizar, btFuncionario, btImportar, btConexoes, btUnifi]);
+        _btSincronizar.Click += (_, _) => Acessos.Sincronizar();
+        btFuncionario.Click += (_, _) => Acessos.NovoFuncionario();
+        btImportar.Click += (_, _) => Acessos.ImportarPlanilha();
+        btConexoes.Click += async (_, _) => { btConexoes.Enabled = false; try { await Acessos.AtualizarConexoesAsync(); } finally { btConexoes.Enabled = true; } };
+        btUnifi.Click += (_, _) => Acessos.Configurar();
+        Acessos.OcupadoMudou += (_, _) =>
+        {
+            _btSincronizar.Enabled = !Acessos.Ocupado;
+            _btSincronizar.Text = Acessos.Ocupado ? "⟳   Sincronizando..." : "⟳   Sincronizar agora";
+        };
+
         menu.Controls.Add(_navRelatorios);
+        menu.Controls.Add(_subRelatorios);
         menu.Controls.Add(_navAcessos);
+        menu.Controls.Add(_subAcessos);
         _navRelatorios.Click += (_, _) => MostrarPagina(Pagina.Relatorios);
         _navAcessos.Click += (_, _) => MostrarPagina(Pagina.Acessos);
         Controls.Add(conteudo);
@@ -138,7 +164,7 @@ internal sealed class ProgressForm : Form
     {
         var b = new Button
         {
-            Text = texto, Width = 176, Height = 42, FlatStyle = FlatStyle.Flat, TextAlign = ContentAlignment.MiddleLeft,
+            Text = texto, Width = LarguraMenu, Height = 42, FlatStyle = FlatStyle.Flat, TextAlign = ContentAlignment.MiddleLeft,
             Padding = new Padding(14, 0, 0, 0), Margin = new Padding(0), ForeColor = Color.FromArgb(203, 213, 225),
             Font = new Font("Segoe UI", 10.5f), Cursor = Cursors.Hand,
         };
@@ -147,14 +173,39 @@ internal sealed class ProgressForm : Form
         return b;
     }
 
+    /// <summary>Item de segundo nível do menu lateral (ação da seção aberta).</summary>
+    private static Button SubItem(string texto)
+    {
+        var b = new Button
+        {
+            Text = texto, Width = LarguraMenu, Height = 34, FlatStyle = FlatStyle.Flat, TextAlign = ContentAlignment.MiddleLeft,
+            Padding = new Padding(30, 0, 0, 0), Margin = new Padding(0), ForeColor = Color.FromArgb(203, 213, 225), BackColor = FundoSubmenu,
+            Font = new Font("Segoe UI", 9.5f), Cursor = Cursors.Hand, UseMnemonic = false,
+        };
+        b.FlatAppearance.BorderSize = 0;
+        b.FlatAppearance.MouseOverBackColor = Color.FromArgb(30, 41, 59);
+        b.FlatAppearance.MouseDownBackColor = Color.FromArgb(51, 65, 85);
+        // Desabilitado: o Windows pinta o texto em cinza claro demais sobre o fundo escuro
+        b.EnabledChanged += (_, _) => b.ForeColor = b.Enabled ? Color.FromArgb(203, 213, 225) : Color.FromArgb(71, 85, 105);
+        return b;
+    }
+
+    private static FlowLayoutPanel Submenu() => new()
+    {
+        AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = new Padding(0, 0, 0, 6),
+        Padding = new Padding(0, 4, 0, 4), BackColor = FundoSubmenu, Width = LarguraMenu,
+    };
+
     public void MostrarPagina(Pagina p)
     {
         PaginaAtual = p;
+        _subRelatorios.Visible = p == Pagina.Relatorios;
+        _subAcessos.Visible = p == Pagina.Acessos;
         _paginaRelatorios.Visible = p == Pagina.Relatorios;
         Acessos.Visible = p == Pagina.Acessos;
         foreach (var (b, sel) in new[] { (_navRelatorios, p == Pagina.Relatorios), (_navAcessos, p == Pagina.Acessos) })
         {
-            b.BackColor = sel ? Color.FromArgb(37, 99, 235) : Color.FromArgb(15, 23, 42);
+            b.BackColor = sel ? Color.FromArgb(37, 99, 235) : FundoMenu;
             b.ForeColor = sel ? Color.White : Color.FromArgb(203, 213, 225);
             b.FlatAppearance.MouseOverBackColor = sel ? Color.FromArgb(37, 99, 235) : Color.FromArgb(30, 41, 59);
         }
@@ -208,7 +259,7 @@ internal sealed class ProgressForm : Form
         _barra.Maximum = Math.Max(1, s.Total);
         _barra.Value = Math.Min(_barra.Maximum, s.Finalizados);
         _btExecutar.Enabled = _btManual.Enabled = _btConfig.Enabled = !s.EmExecucao;
-        _btCancelar.Enabled = s.EmExecucao;
+        _btCancelar.Enabled = _btCancelar.Visible = s.EmExecucao;
 
         _lista.BeginUpdate();
         if (_lista.Items.Count != s.Jobs.Count)

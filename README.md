@@ -69,10 +69,10 @@ Teste guardando os PDFs baixados (dados de hóspedes — apagar depois): `dotnet
 
 Clique direito no ícone do robô (ou botões da janela de progresso):
 
-- **Configurações...**: liga/desliga a execução automática, horário (padrão 06:00), quantos dias antes são os dados (padrão 1 = ontem), envio automático ou manual ao WebSanma, tentativas por relatório e quais relatórios entram na execução automática.
+As ações de cada seção ficam no menu lateral, logo abaixo de *Relatórios* e de *Acessos*. a execução automática, horário (padrão 06:00), quantos dias antes são os dados (padrão 1 = ontem), envio automático ou manual ao WebSanma, tentativas por relatório e quais relatórios entram na execução automática.
 - **Execução automática**: liga/desliga direto pelo menu.
 - **Executar agora**: execução padrão (relatórios marcados, dados de ontem).
-- **Executar / enviar manualmente...**: escolhe a data (ou um período, um dia de cada vez, até 31), os relatórios e a ação: *Baixar e enviar*, *Só baixar* ou *Só enviar (já baixados)*.
+- **Executar / enviar**: escolhe a data (ou um período, um dia de cada vez, até 31), os relatórios e a ação: *Baixar e enviar*, *Só baixar* ou *Só enviar (já baixados)*.
 
 O que for mudado fica em `appsettings.Local.json` ao lado do programa (atualizar o robô não apaga).
 
@@ -96,8 +96,8 @@ A janela do robô tem um menu lateral: **Relatórios** (THEx → WebSanma) e **A
   - **Prorrogação:** se a nova partida passar da validade do voucher, o robô gera um código novo.
   - **Proteção:** se o relatório vier vazio ou com menos de `ProtecaoQuedaPercentual`% dos hóspedes ativos, o robô não remove ninguém por ausência.
 - **Funcionários:** o voucher vale `ValidadeFuncionarioDias` (padrão 365) ou até alguém clicar em *Desativar*. Há dois jeitos de cadastrar:
-  - **Um por vez:** *Acessos > + Funcionário*, com nome e setor obrigatórios; função, CPF e matrícula são opcionais.
-  - **Planilha:** *Acessos > Importar planilha* (`.xlsx` ou `.csv`). As colunas são reconhecidas pelo cabeçalho, em qualquer ordem: Nome (obrigatória), Setor, Função, CPF/Documento, Matrícula e Id.
+  - **Um por vez:** menu lateral *Acessos > Novo funcionário*, com nome e setor obrigatórios; função, CPF e matrícula são opcionais.
+  - **Planilha:** menu lateral *Acessos > Importar planilha* (`.xlsx` ou `.csv`). As colunas são reconhecidas pelo cabeçalho, em qualquer ordem: Nome (obrigatória), Setor, Função, CPF/Documento, Matrícula e Id.
     - **CPF:** pode faltar.
     - **Outras colunas:** e-mail, admissão e afins são ignoradas.
     - **Prévia:** mostra quem é novo, quem já tem acesso, as linhas repetidas e as sem nome. Você desmarca quem não quer importar.
@@ -106,11 +106,11 @@ A janela do robô tem um menu lateral: **Relatórios** (THEx → WebSanma) e **A
     - **Modelo:** *Salvar modelo...* gera uma planilha em branco no formato certo.
 - **Imprimir vouchers para entregar:** no painel *Acessos* há três jeitos.
   - **Uma pessoa:** selecione a linha e clique em *Imprimir...* (ou Ctrl+P).
-  - **Várias pessoas:** selecione com Ctrl ou Shift e clique em *Imprimir N...*.
+  - **Várias pessoas:** marque as caixinhas das linhas (ou *Marcar todos*, que marca tudo o que o filtro mostra) e clique em *Imprimir N marcado(s)*. As marcações continuam valendo enquanto você busca e filtra. Sem nada marcado, imprime as linhas selecionadas (Ctrl ou Shift).
   - **Reserva ou setor inteiro:** selecione qualquer pessoa e clique em *Imprimir reserva* (para funcionários, *Imprimir setor*). Entram todos os ativos daquela reserva ou setor, mesmo os escondidos pelo filtro.
   - **Formatos:** folha A4 com 6 cartões para recortar, ou cupom de 80 mm (um por pessoa) para impressora térmica de recepção.
   - **Conteúdo do voucher:** logo, nome do hotel, nome da pessoa, UH e reserva (ou setor e função), código em destaque, nome da rede, validade e instruções em português e inglês. CPF não é impresso.
-  - **Rede Wi-Fi:** preencha o nome da rede uma vez na própria tela de impressão; as opções ficam salvas.
+  - **Rede Wi-Fi:** o padrão é `SANMA`. Dá para mudar na própria tela de impressão; as opções ficam salvas.
   - **Atalhos:** também dá para imprimir logo depois de cadastrar um funcionário ou de importar a planilha.
   - **Histórico:** cada impressão fica registrada no histórico do acesso.
 - **Identificação:** cada acesso tem uma identificação `primeiro.ultimo` (`ana.rodrigues`, `ana.rodrigues2`…).
@@ -123,7 +123,7 @@ A janela do robô tem um menu lateral: **Relatórios** (THEx → WebSanma) e **A
   - **Agrupamento:** por reserva (hóspedes) e por setor (funcionários).
   - **Selecionado:** mostra dispositivos e histórico, e tem os botões *Copiar voucher*, *Trocar voucher* e *Desativar*.
 
-Configuração: *Acessos > Configurar...*. Pede o endereço do UDM (`https://…`), a API key (UniFi Network > Configurações > Integrações; usa a API oficial `…/proxy/network/integration/v1`), o site e o intervalo. A API key fica no Gerenciador de Credenciais (alvo `BotThex:UniFi`).
+Configuração: menu lateral *Acessos > Configurar UniFi*. Pede o endereço do UDM (`https://…`), a API key (UniFi Network > Configurações > Integrações; usa a API oficial `…/proxy/network/integration/v1`), o site e o intervalo. A API key fica no Gerenciador de Credenciais (alvo `BotThex:UniFi`).
 
 LGPD: o registro (`dados\acessos\acessos.db`, SQLite) fica **só neste servidor** e nada disso vai ao WebSanma.
 - **Campos guardados:** nome, reserva, UH, datas, voucher e, para funcionários, setor, função, matrícula, Id da planilha e CPF, quando informado.
