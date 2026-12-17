@@ -46,7 +46,18 @@ internal sealed class ProgressForm : Form
     public event EventHandler? ManualClicado;
     public event EventHandler? ConfigClicado;
 
-    public enum Pagina { Relatorios, Acessos }
+    public enum Pagina { Relatorios, Acessos, Historico }
+    /// <summary>Menu lateral > Histórico (entradas e saídas de vouchers).</summary>
+    public HistoricoPanel Historico { get; }
+    private readonly Button _navHistorico;
+    private readonly FlowLayoutPanel _subHistorico = Submenu();
+    private readonly Label _usuario = new()
+    {
+        AutoSize = false, Width = LarguraMenu, Height = 40, ForeColor = Color.FromArgb(203, 213, 225), Padding = new Padding(16, 4, 4, 0),
+        Font = new Font("Segoe UI", 9f), TextAlign = ContentAlignment.MiddleLeft, Dock = DockStyle.Top,
+    };
+    /// <summary>Clicou em "Sair" no rodapé do menu (encerra a sessão).</summary>
+    public event EventHandler? SairClicado;
     /// <summary>Menu lateral > Acessos (vouchers do Wi-Fi).</summary>
     public AcessosPanel Acessos { get; }
     public event Action<Pagina>? PaginaMudou;
@@ -108,12 +119,14 @@ internal sealed class ProgressForm : Form
 
         // Menu lateral: Relatórios (THEx → WebSanma) | Acessos (Wi-Fi)
         Acessos = new AcessosPanel(cfg) { Visible = false };
+        Historico = new HistoricoPanel(cfg) { Visible = false };
         var conteudo = new Panel { Dock = DockStyle.Fill };
         conteudo.Controls.Add(raiz);
         conteudo.Controls.Add(Acessos);
+        conteudo.Controls.Add(Historico);
         var menu = new FlowLayoutPanel
         {
-            Dock = DockStyle.Left, Width = LarguraMenu, FlowDirection = FlowDirection.TopDown, WrapContents = false,
+            Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false,
             BackColor = FundoMenu, Padding = new Padding(0, 14, 0, 0),
         };
         // Marca: ícone do robô (favicon) + nome
@@ -150,10 +163,36 @@ internal sealed class ProgressForm : Form
         menu.Controls.Add(_subRelatorios);
         menu.Controls.Add(_navAcessos);
         menu.Controls.Add(_subAcessos);
+
+        // Histórico de vouchers (painel de entradas e saídas)
+        _navHistorico = ItemMenu("📈  Histórico");
+        var btHistAtualizar = SubItem("↻   Atualizar");
+        var btHistExportar = SubItem("⇩   Exportar CSV");
+        _subHistorico.Controls.AddRange([btHistAtualizar, btHistExportar]);
+        btHistAtualizar.Click += (_, _) => Historico.Recarregar();
+        btHistExportar.Click += (_, _) => Historico.ExportarCsv();
+        _navHistorico.Click += (_, _) => MostrarPagina(Pagina.Historico);
+        menu.Controls.Add(_navHistorico);
+        menu.Controls.Add(_subHistorico);
+
+        // Rodapé do menu: quem está logado + Sair
+        var sair = SubItem("⏻   Sair");
+        sair.BackColor = FundoMenu;
+        sair.Dock = DockStyle.Top;
+        sair.Click += (s, e) => SairClicado?.Invoke(this, e);
+        var rodapeMenu = new Panel { Dock = DockStyle.Bottom, Height = 86, BackColor = FundoMenu, Padding = new Padding(0, 0, 0, 8) };
+        rodapeMenu.Controls.Add(sair);
+        rodapeMenu.Controls.Add(_usuario);
+        rodapeMenu.Controls.Add(new Label { Dock = DockStyle.Top, Height = 1, BackColor = Color.FromArgb(30, 41, 59) });
+        var lateral = new Panel { Dock = DockStyle.Left, Width = LarguraMenu, BackColor = FundoMenu };
+        lateral.Controls.Add(menu);
+        lateral.Controls.Add(rodapeMenu);
+        AtualizarUsuario();
+        Sessao.Mudou += AtualizarUsuario;
         _navRelatorios.Click += (_, _) => MostrarPagina(Pagina.Relatorios);
         _navAcessos.Click += (_, _) => MostrarPagina(Pagina.Acessos);
         Controls.Add(conteudo);
-        Controls.Add(menu);
+        Controls.Add(lateral);
         MostrarPagina(Pagina.Relatorios);
 
         Visual.DivisaoInferior(split, 180, 120);
@@ -171,6 +210,12 @@ internal sealed class ProgressForm : Form
         b.FlatAppearance.BorderSize = 0;
         b.FlatAppearance.MouseOverBackColor = Color.FromArgb(30, 41, 59);
         return b;
+    }
+
+    private void AtualizarUsuario()
+    {
+        if (InvokeRequired) { BeginInvoke(AtualizarUsuario); return; }
+        _usuario.Text = Sessao.Atual is { } u ? $"👤  {u.Nome}\n      {u.Perfil} · {u.Login}" : "👤  Não conectado";
     }
 
     /// <summary>Item de segundo nível do menu lateral (ação da seção aberta).</summary>
@@ -201,15 +246,18 @@ internal sealed class ProgressForm : Form
         PaginaAtual = p;
         _subRelatorios.Visible = p == Pagina.Relatorios;
         _subAcessos.Visible = p == Pagina.Acessos;
+        _subHistorico.Visible = p == Pagina.Historico;
+        Historico.Visible = p == Pagina.Historico;
+        if (p == Pagina.Historico) Historico.Recarregar();
         _paginaRelatorios.Visible = p == Pagina.Relatorios;
         Acessos.Visible = p == Pagina.Acessos;
-        foreach (var (b, sel) in new[] { (_navRelatorios, p == Pagina.Relatorios), (_navAcessos, p == Pagina.Acessos) })
+        foreach (var (b, sel) in new[] { (_navRelatorios, p == Pagina.Relatorios), (_navAcessos, p == Pagina.Acessos), (_navHistorico, p == Pagina.Historico) })
         {
             b.BackColor = sel ? Color.FromArgb(37, 99, 235) : FundoMenu;
             b.ForeColor = sel ? Color.White : Color.FromArgb(203, 213, 225);
             b.FlatAppearance.MouseOverBackColor = sel ? Color.FromArgb(37, 99, 235) : Color.FromArgb(30, 41, 59);
         }
-        Text = p == Pagina.Relatorios ? "Robô THEx — Relatórios" : "Robô THEx — Acessos ao Wi-Fi";
+        Text = p switch { Pagina.Relatorios => "Robô THEx — Relatórios", Pagina.Acessos => "Robô THEx — Acessos ao Wi-Fi", _ => "Robô THEx — Histórico de vouchers" };
         PaginaMudou?.Invoke(p);
     }
 

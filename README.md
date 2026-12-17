@@ -123,7 +123,31 @@ A janela do robô tem um menu lateral: **Relatórios** (THEx → WebSanma) e **A
   - **Agrupamento:** por reserva (hóspedes) e por setor (funcionários).
   - **Selecionado:** mostra dispositivos e histórico, e tem os botões *Copiar voucher*, *Trocar voucher* e *Desativar*.
 
-Configuração: menu lateral *Acessos > Configurar UniFi*. Pede o endereço do UDM (`https://…`), a API key (UniFi Network > Configurações > Integrações; usa a API oficial `…/proxy/network/integration/v1`), o site e o intervalo. A API key fica no Gerenciador de Credenciais (alvo `BotThex:UniFi`).
+Configuração: menu lateral *Acessos > Configurar UniFi*.
+
+### Histórico de vouchers
+
+Menu lateral *Histórico*: painel para acompanhar se os acessos estão funcionando.
+
+- **Período:** hoje, ontem, 7 ou 30 dias, este mês, mês passado ou datas livres. Filtro de hóspedes ou funcionários.
+- **Indicadores:** entradas (vouchers criados), check-outs (apagados pelo robô no dia seguinte à partida), inativados à mão, saídas antecipadas, trocas de código, impressos, erros e ativos agora. Clicar num indicador filtra a lista.
+- **Gráfico:** entradas × saídas por dia (por mês em períodos longos).
+- **Movimentos:** quando, o quê, quem (hóspede ou funcionário, reserva ou setor) e **por quem**: `robô` para o que a sincronização fez sozinha, ou o usuário logado (com o usuário do Windows) para as ações manuais. Sincronizações ficam escondidas por padrão; marque *Mostrar sincronizações* para vê-las.
+- **Sincronizações e falhas:** o resumo no topo mostra quantas rodaram, quantas falharam e a última.
+- **Exportar:** *Exportar CSV* no menu lateral salva a lista filtrada. O arquivo tem nomes: guarde em local restrito.
+
+### Login
+
+A janela do robô e as ações do menu da bandeja pedem usuário e senha. Isso inclui abrir, executar, configurar e encerrar o robô.
+
+- **Usuário de teste:** fixo no código, `admin` (senha combinada com a equipe). Não há banco de usuários ainda.
+- **Senha no executável:** guardada como hash SHA-256, não em texto puro.
+- **Fim da sessão:** *Sair*, no rodapé do menu lateral, ou 15 minutos sem usar o computador. A janela fecha e o próximo acesso pede login.
+- **Tentativas erradas:** 5 seguidas bloqueiam por 30 segundos.
+- **Histórico:** login e logout ficam registrados.
+- **Robô automático:** a execução agendada, a sincronização e a coleta de conexões continuam rodando sem login.
+
+> Versão provisória para teste visual. Antes de produção: usuários em banco, senha forte com hash lento (PBKDF2/Argon2), perfis admin/gestor e política de bloqueio. Pede o endereço do UDM (`https://…`), a API key (UniFi Network > Configurações > Integrações; usa a API oficial `…/proxy/network/integration/v1`), o site e o intervalo. A API key fica no Gerenciador de Credenciais (alvo `BotThex:UniFi`).
 
 LGPD: o registro (`dados\acessos\acessos.db`, SQLite) fica **só neste servidor** e nada disso vai ao WebSanma.
 - **Campos guardados:** nome, reserva, UH, datas, voucher e, para funcionários, setor, função, matrícula, Id da planilha e CPF, quando informado.

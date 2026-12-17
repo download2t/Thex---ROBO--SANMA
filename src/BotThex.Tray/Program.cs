@@ -20,7 +20,7 @@ internal static class Program
             principal.Acessos.Recarregar();
             foreach (var (nome, form) in new (string, Form)[]
                      { ("configuracoes", new ConfiguracoesForm(cfg)), ("execucao-manual", new ExecucaoManualForm(cfg, true)),
-                       ("acessos", principal), ("unifi", new UnifiForm(cfg)), ("funcionario", new FuncionarioForm(demo, 365)), ("importar", ImportarDemo(demo, cfg)), ("imprimir", new ImprimirVouchersForm(cfg, demo, demo.Db.Ativos(BotThex.Core.Acessos.TipoAcesso.Hospede).Where(a => a.Reserva == "DEMO00003-00001").ToList(), "reserva DEMO00003-00001 (UH 0215)", salvarPreferencias: false)) })
+                       ("acessos", principal), ("unifi", new UnifiForm(cfg)), ("funcionario", new FuncionarioForm(demo, 365)), ("importar", ImportarDemo(demo, cfg)), ("login", new LoginForm()), ("imprimir", new ImprimirVouchersForm(cfg, demo, demo.Db.Ativos(BotThex.Core.Acessos.TipoAcesso.Hospede).Where(a => a.Reserva == "DEMO00003-00001").ToList(), "reserva DEMO00003-00001 (UH 0215)", salvarPreferencias: false)) })
             {
                 form.StartPosition = FormStartPosition.Manual;
                 form.Location = new Point(-5000, -5000);
@@ -61,6 +61,8 @@ internal static class Program
                 Salvar(j, Path.Combine(args[1], nome + "-relatorios.png"));
                 j.MostrarPagina(ProgressForm.Pagina.Acessos); j.Acessos.Recarregar(); Application.DoEvents();
                 Salvar(j, Path.Combine(args[1], nome + "-acessos.png"));
+                j.MostrarPagina(ProgressForm.Pagina.Historico); Application.DoEvents();
+                Salvar(j, Path.Combine(args[1], nome + "-historico.png"));
                 j.Close();
             }
             return;
@@ -109,7 +111,7 @@ internal static class Program
                 UltimoVisto = hoje, VoucherId = Guid.NewGuid().ToString(), VoucherCodigo = codigo, CriadoEm = DateTime.Now.AddDays(chegou), CriadoPor = "robô",
             };
             db.Inserir(a);
-            db.Evento("Voucher criado", a.Id, $"Hóspede {a.Identificacao} · reserva {reserva} · UH {uh} · voucher {a.CodigoFormatado}");
+            db.Evento("Voucher criado", a.Id, $"Hóspede {a.Identificacao} · reserva {reserva} · UH {uh} · voucher {a.CodigoFormatado}", "robô", DateTime.Today.AddDays(chegou).AddHours(14));
         }
         H("DEMO00001-00001", "0402", "Ana Paula", "Rodrigues", -2, 1, "4827130956");
         H("DEMO00001-00001", "0402", "Carlos", "Rodrigues", -2, 1, "5521093847");
@@ -124,6 +126,21 @@ internal static class Program
             VoucherCodigo = "6610293847", CriadoEm = DateTime.Now.AddDays(-65), CriadoPor = "ti",
         };
         db.Inserir(f);
+        db.Evento("Funcionário cadastrado", f.Id, "fernanda.alves · setor Recepção", "admin (ti)", DateTime.Today.AddDays(-2).AddHours(9));
+        // Movimentos inventados da última semana, para o painel de Histórico
+        var rnd = new Random(7);
+        for (var d = -6; d <= 0; d++)
+        {
+            var dia = DateTime.Today.AddDays(d);
+            for (var k = 0; k < rnd.Next(4, 14); k++) db.Evento("Voucher criado", null, "Hóspede demo", "robô", dia.AddHours(7 + k % 12).AddMinutes(rnd.Next(60)));
+            for (var k = 0; k < rnd.Next(3, 12); k++) db.Evento("Voucher removido", null, "Hóspede demo · Partida", "robô", dia.AddHours(6).AddMinutes(k));
+            for (var k = 0; k < 48 && dia.AddMinutes(30 * k) < DateTime.Now; k++) db.Evento("Sincronização", null, "demo", "robô", dia.AddMinutes(30 * k));
+        }
+        db.Evento("Acesso desativado", null, "demo · motivo: check-out antecipado", "admin (ti)", DateTime.Today.AddDays(-3).AddHours(11));
+        db.Evento("Voucher trocado", null, "demo · código vazado", "admin (ti)", DateTime.Today.AddDays(-1).AddHours(16));
+        db.Evento("Saída detectada", null, "demo · remover amanhã", "robô", DateTime.Today.AddHours(8));
+        db.Evento("Sincronização falhou", null, "não consegui baixar Hóspedes na Casa (THEx devolveu erro)", "robô", DateTime.Today.AddDays(-4).AddHours(10));
+        db.Evento("Erro", null, "Erro ao criar voucher de demo.hospede: UniFi não respondeu", "robô", DateTime.Today.AddDays(-4).AddHours(10).AddMinutes(1));
         db.RegistrarConexao(f.Id, "aa:bb:cc:00:11:22", "10.0.20.31", "Celular Fernanda", DateTime.Now.AddHours(-3), DateTime.Now, TimeSpan.FromMinutes(15));
         db.RegistrarConexao(1, "aa:bb:cc:33:44:55", "10.0.20.57", "iPhone", DateTime.Now.AddHours(-1), DateTime.Now, TimeSpan.FromMinutes(15));
         db.RegistrarConexao(1, "aa:bb:cc:66:77:88", "10.0.20.58", "Notebook", DateTime.Now.AddMinutes(-20), DateTime.Now, TimeSpan.FromMinutes(15));

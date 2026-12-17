@@ -51,30 +51,51 @@ internal sealed class TrayApp : ApplicationContext
         _acessosRunner = new BotRunner(_cfg) { GravarProgresso = false };
         _acessosRunner.Log += l => _form.Acessos.AdicionarLog(l);
 
-        _miExecutar = new ToolStripMenuItem("Executar agora", null, (_, _) => ExecutarAgora());
-        _miManual = new ToolStripMenuItem("Executar / enviar manualmente...", null, (_, _) => ExecucaoManual());
-        _miAuto = new ToolStripMenuItem("Execução automática", null, (_, _) => AlternarAutomatico()) { Checked = _cfg.ModoAutomatico };
+        _miExecutar = new ToolStripMenuItem("Executar agora", null, Protegido(() => ExecutarAgora()));
+        _miManual = new ToolStripMenuItem("Executar / enviar manualmente...", null, Protegido(ExecucaoManual));
+        _miAuto = new ToolStripMenuItem("Execução automática", null, Protegido(AlternarAutomatico)) { Checked = _cfg.ModoAutomatico };
         var menu = new ContextMenuStrip();
-        menu.Items.Add(new ToolStripMenuItem("Mostrar progresso", null, (_, _) => MostrarJanela()) { Font = new Font(menu.Font, FontStyle.Bold) });
+        menu.Items.Add(new ToolStripMenuItem("Abrir o robô", null, Protegido(() => MostrarJanela())) { Font = new Font(menu.Font, FontStyle.Bold) });
         menu.Items.Add(_miExecutar);
         menu.Items.Add(_miManual);
         menu.Items.Add(_miAuto);
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Acessos ao Wi-Fi", null, (_, _) => MostrarJanela(ProgressForm.Pagina.Acessos));
-        menu.Items.Add("Sincronizar acessos agora", null, (_, _) => SincronizarAcessos(manual: true));
+        menu.Items.Add("Acessos ao Wi-Fi", null, Protegido(() => MostrarJanela(ProgressForm.Pagina.Acessos)));
+        menu.Items.Add("Histórico de vouchers", null, Protegido(() => MostrarJanela(ProgressForm.Pagina.Historico)));
+        menu.Items.Add("Sincronizar acessos agora", null, Protegido(() => SincronizarAcessos(manual: true)));
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Configurações...", null, (_, _) => Configuracoes());
-        menu.Items.Add("Configurar acesso ao THEx...", null, (_, _) => ConfigurarAcesso());
-        menu.Items.Add("Configurar envio ao WebSanma...", null, (_, _) => ConfigurarEnvio());
-        menu.Items.Add("Enviar dados pendentes agora", null, (_, _) => EnviarPendentes());
-        menu.Items.Add("Abrir pasta de dados", null, (_, _) => AbrirPasta(_cfg.PastaSaida));
-        menu.Items.Add("Abrir pasta de logs", null, (_, _) => AbrirPasta(_cfg.PastaLogs));
+        menu.Items.Add("Configurações...", null, Protegido(Configuracoes));
+        menu.Items.Add("Configurar acesso ao THEx...", null, Protegido(ConfigurarAcesso));
+        menu.Items.Add("Configurar envio ao WebSanma...", null, Protegido(ConfigurarEnvio));
+        menu.Items.Add("Enviar dados pendentes agora", null, Protegido(EnviarPendentes));
+        menu.Items.Add("Abrir pasta de dados", null, Protegido(() => AbrirPasta(_cfg.PastaSaida)));
+        menu.Items.Add("Abrir pasta de logs", null, Protegido(() => AbrirPasta(_cfg.PastaLogs)));
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Sair", null, (_, _) => Sair());
+        menu.Items.Add("Encerrar o robô", null, Protegido(Sair));
 
         _icon = new NotifyIcon { ContextMenuStrip = menu, Visible = true };
-        _icon.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) MostrarJanela(); };
-        _icon.BalloonTipClicked += (_, _) => MostrarJanela();
+        _icon.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left && Sessao.Garantir()) MostrarJanela(); };
+        _icon.BalloonTipClicked += (_, _) => { if (Sessao.Garantir()) MostrarJanela(); };
+
+        // Login: sair pelo menu lateral ou 15 min sem usar o computador → fecha a janela e registra no histórico
+        _form.SairClicado += (_, _) => Sessao.Sair();
+        string? logado = null;
+        Sessao.Mudou += () =>
+        {
+            var agora = Sessao.Atual?.Login;
+            try
+            {
+                var db = new BotThex.Core.Acessos.AcessosDb(_cfg.Acessos.Pasta(_cfg));
+                if (agora is not null) db.Evento("Login", null, $"{agora} entrou no robô (Windows: {Environment.UserName})", $"{agora} ({Environment.UserName})");
+                else if (logado is not null) db.Evento("Logout", null, $"{logado} saiu do robô", $"{logado} ({Environment.UserName})");
+            }
+            catch { /* histórico indisponível não impede o login */ }
+            logado = agora;
+            if (agora is null) _form.Hide();
+        };
+        var inatividade = new System.Windows.Forms.Timer { Interval = 30_000 };
+        inatividade.Tick += (_, _) => { if (Sessao.Logado && Sessao.TempoOcioso() > Sessao.Inatividade) Sessao.Sair(); };
+        inatividade.Start();
 
         _runner.Mudou += s => _ui.Post(_ => AoMudar(s), null);
         _runner.Log += l => _ui.Post(_ => _form.AdicionarLog(l), null);
@@ -129,7 +150,7 @@ internal sealed class TrayApp : ApplicationContext
         var horarioHoje = DateTime.Today.Add(_cfg.Horario.ToTimeSpan());
         // Roda se já passou do horário de hoje e ainda não rodou hoje (se o PC estava desligado, roda quando ligar — até 12h depois)
         if (agora >= horarioHoje && agora < horarioHoje.AddHours(12) && UltimaExecucao() < DateOnly.FromDateTime(DateTime.Today))
-            ExecutarAgora();
+            ExecutarAgora(automatico: true);
     }
 
     private DateOnly UltimaExecucao()
@@ -153,18 +174,20 @@ internal sealed class TrayApp : ApplicationContext
     // ---------- Execução ----------
 
     /// <summary>Execução padrão (agenda ou "Executar agora"): relatórios ativos, dados de hoje − DiasAtras.</summary>
-    private void ExecutarAgora()
+    private void ExecutarAgora(bool automatico = false)
     {
-        if (Ocupado()) return;
+        // Agendada: se estiver ocupado, tenta de novo no próximo minuto (sem abrir janela nem pedir login)
+        if (automatico ? Ocupado(mostrar: false) : Ocupado()) return;
         GravarUltimaExecucao();
         Executar([new OpcoesExecucao()]);
     }
 
     private bool _ocupado;
 
-    private bool Ocupado()
+    private bool Ocupado(bool mostrar = true)
     {
         if (!_runner.EmExecucao && !_externoAtivo && !_ocupado && !_enviandoPendentes && !_sincronizandoAcessos) return false;
+        if (!mostrar) return true;
         if (_sincronizandoAcessos) _icon.ShowBalloonTip(4000, "Robô THEx", "Sincronização dos acessos ao Wi-Fi em andamento — tente de novo em instantes.", ToolTipIcon.Info);
         MostrarJanela();
         return true;
@@ -327,8 +350,12 @@ internal sealed class TrayApp : ApplicationContext
 
     // ---------- Ações do menu ----------
 
+    /// <summary>Ação do menu da bandeja que exige login (pede usuário e senha se a sessão não estiver aberta).</summary>
+    private static EventHandler Protegido(Action acao) => (_, _) => { if (Sessao.Garantir()) acao(); };
+
     private void MostrarJanela(ProgressForm.Pagina? pagina = null)
     {
+        if (!Sessao.Garantir()) return;
         if (pagina is not null) _form.MostrarPagina(pagina.Value);
         _form.Show();
         if (_form.WindowState == FormWindowState.Minimized) _form.WindowState = FormWindowState.Normal;
@@ -437,6 +464,7 @@ internal sealed class TrayApp : ApplicationContext
                 _ultimoResultadoAcessos = "não consegui baixar Hóspedes na Casa" + (job is null ? "" : $" ({job.Detalhe})");
                 // Mesmo sem o relatório, quem já passou da partida perde o acesso no dia certo
                 var servico = new BotThex.Core.Acessos.AcessosServico(_cfg, l => _form.Acessos.AdicionarLog(l));
+                try { servico.RegistrarFalhaSincronizacao(_ultimoResultadoAcessos); } catch { }
                 var r = await Task.Run(() => servico.RemoverVencidosAsync(DateTime.Now));
                 if (r.Removidos > 0) _form.Acessos.AdicionarLog($"Acessos: {r.Removidos} voucher(s) vencido(s) removido(s) mesmo sem o relatório.");
                 _icon.ShowBalloonTip(6000, "Robô THEx — acessos ao Wi-Fi", "Não consegui atualizar os vouchers: " + _ultimoResultadoAcessos, ToolTipIcon.Warning);
@@ -446,6 +474,7 @@ internal sealed class TrayApp : ApplicationContext
         {
             _ultimoResultadoAcessos = $"erro: {ex.Message}";
             _form.Acessos.AdicionarLog($"Acessos: {ex.Message}");
+            try { new BotThex.Core.Acessos.AcessosServico(_cfg).RegistrarFalhaSincronizacao(ex.Message); } catch { }
         }
         finally
         {

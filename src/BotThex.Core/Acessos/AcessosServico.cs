@@ -28,6 +28,16 @@ public sealed class AcessosServico(BotConfig cfg, Action<string>? log = null, Fu
 
     private void Log(string m) => log?.Invoke(m);
 
+    /// <summary>Erro numa ação do robô: vai para o registro da tela e para o histórico (painel conta os erros).</summary>
+    private void Falha(string mensagem, long? acessoId = null)
+    {
+        Log("Acessos: " + mensagem);
+        try { Db.Evento(Movimentos.Erro, acessoId, mensagem, AcessosDb.Robo); } catch { /* o banco pode ser o problema */ }
+    }
+
+    /// <summary>A sincronização não rodou (THEx fora, relatório não baixou...): fica no histórico.</summary>
+    public void RegistrarFalhaSincronizacao(string motivo) => Db.Evento(Movimentos.SincronizacaoFalhou, null, motivo, AcessosDb.Robo);
+
     // ---------------- Hóspedes ----------------
 
     /// <param name="simular">True = só diz o que faria (não fala com o UniFi nem grava).</param>
@@ -67,7 +77,7 @@ public sealed class AcessosServico(BotConfig cfg, Action<string>? log = null, Fu
                             await TrocarVoucherAsync(unifi!, a, agora, "prorrogação até " + h.Partida.ToString("dd/MM"), ct);
                             atualizados++;
                         }
-                        catch (Exception ex) { erros++; Log($"Acessos: erro ao trocar voucher de {a.Identificacao}: {ex.Message}"); }
+                        catch (Exception ex) { erros++; Falha($"Erro ao trocar voucher de {a.Identificacao}: {ex.Message}", a.Id); }
                         continue;
                     }
                     if (mudou && !simular) { Db.Atualizar(a); atualizados++; }
@@ -88,10 +98,10 @@ public sealed class AcessosServico(BotConfig cfg, Action<string>? log = null, Fu
                     var v = await unifi!.CriarVoucherAsync(NomeVoucher(novo), MinutosAte(agora, FimDoDia(removerEm).AddDays(_ac.FolgaVoucherDias)), ct);
                     AplicarVoucher(novo, v, agora);
                     Db.Inserir(novo);
-                    Db.Evento("Voucher criado", novo.Id, $"Hóspede {novo.Identificacao} · reserva {novo.Reserva} · UH {novo.Uh} · voucher {novo.CodigoFormatado} · até {removerEm.AddDays(-1):dd/MM}");
+                    Db.Evento("Voucher criado", novo.Id, $"Hóspede {novo.Identificacao} · reserva {novo.Reserva} · UH {novo.Uh} · voucher {novo.CodigoFormatado} · até {removerEm.AddDays(-1):dd/MM}", AcessosDb.Robo);
                     criados++;
                 }
-                catch (Exception ex) { erros++; Log($"Acessos: erro ao criar voucher de {novo.Identificacao} (reserva {novo.Reserva}): {ex.Message}"); }
+                catch (Exception ex) { erros++; Falha($"Erro ao criar voucher de {novo.Identificacao} (reserva {novo.Reserva}): {ex.Message}"); }
             }
 
         // Quem sumiu do relatório saiu antes: apaga no dia seguinte ao último dia em que apareceu.
@@ -110,12 +120,16 @@ public sealed class AcessosServico(BotConfig cfg, Action<string>? log = null, Fu
                 a.RemoverEm = rem;
                 if (simular) { atualizados++; continue; }
                 Db.Atualizar(a);
-                Db.Evento("Saída detectada", a.Id, $"{a.Identificacao} não está mais no relatório (visto por último {ultimo:dd/MM}) · remover em {rem:dd/MM}");
+                Db.Evento("Saída detectada", a.Id, $"{a.Identificacao} não está mais no relatório (visto por último {ultimo:dd/MM}) · remover em {rem:dd/MM}", AcessosDb.Robo);
                 atualizados++;
             }
 
         var r2 = await RemoverVencidosAsync(agora, simular, unifi, ct);
         removidos += r2.Removidos; erros += r2.Erros;
+        if (!simular)
+            Db.Evento(Movimentos.Sincronizacao, null,
+                $"{noRelatorio} hóspede(s) no relatório · {criados} criado(s) · {atualizados} atualizado(s) · {removidos} removido(s)" +
+                (erros > 0 ? $" · {erros} erro(s)" : "") + (avisos.Count > 0 ? $" · {avisos.Count} aviso(s)" : ""), AcessosDb.Robo);
         return new ResultadoSync(criados, atualizados, removidos, erros, avisos);
     }
 
@@ -138,10 +152,10 @@ public sealed class AcessosServico(BotConfig cfg, Action<string>? log = null, Fu
                     a.Status = StatusAcesso.Removido; a.RemovidoEm = agora;
                     a.Motivo = a.Tipo == TipoAcesso.Hospede ? $"Partida {a.Partida:dd/MM}" : "Validade vencida";
                     Db.Atualizar(a);
-                    Db.Evento("Voucher removido", a.Id, $"{a.Identificacao} · voucher {a.CodigoFormatado} · {a.Motivo}");
+                    Db.Evento("Voucher removido", a.Id, $"{a.Identificacao} · voucher {a.CodigoFormatado} · {a.Motivo}", AcessosDb.Robo);
                     ok++;
                 }
-                catch (Exception ex) { erros++; Log($"Acessos: erro ao remover voucher de {a.Identificacao}: {ex.Message}"); }
+                catch (Exception ex) { erros++; Falha($"Erro ao remover voucher de {a.Identificacao}: {ex.Message}", a.Id); }
             }
         }
         finally { if (proprio) unifi.Dispose(); }
@@ -173,7 +187,7 @@ public sealed class AcessosServico(BotConfig cfg, Action<string>? log = null, Fu
             Nome = Capitalizar(partes[0]), Sobrenome = Capitalizar(string.Join(" ", partes.Skip(1))),
             Documento = d.Documento, Setor = d.Setor, Matricula = d.Matricula, Funcao = d.Funcao, IdExterno = d.IdExterno,
             RemoverEm = DateOnly.FromDateTime(agora).AddDays(validade),
-            CriadoEm = agora, CriadoPor = Environment.UserName,
+            CriadoEm = agora, CriadoPor = AcessosDb.UsuarioAtual,
         };
         a.Identificacao = Db.IdentificacaoLivre(Identificacao(a.Nome, a.Sobrenome));
         using var unifi = NovoUnifi();
@@ -228,11 +242,11 @@ public sealed class AcessosServico(BotConfig cfg, Action<string>? log = null, Fu
         if (!a.EstaAtivo) throw new InvalidOperationException("Acesso já removido.");
         if (a.Tipo == TipoAcesso.Funcionario) a.RemoverEm = DateOnly.FromDateTime(DateTime.Now).AddDays(_ac.ValidadeFuncionarioDias);
         using var unifi = NovoUnifi();
-        await TrocarVoucherAsync(unifi, a, DateTime.Now, motivo, ct);
+        await TrocarVoucherAsync(unifi, a, DateTime.Now, motivo, ct, manual: true);
         return a;
     }
 
-    private async Task TrocarVoucherAsync(UnifiClient unifi, Acesso a, DateTime agora, string motivo, CancellationToken ct)
+    private async Task TrocarVoucherAsync(UnifiClient unifi, Acesso a, DateTime agora, string motivo, CancellationToken ct, bool manual = false)
     {
         var antigo = a.CodigoFormatado;
         var ate = FimDoDia(a.RemoverEm!.Value).AddDays(a.Tipo == TipoAcesso.Hospede ? _ac.FolgaVoucherDias : 0);
@@ -240,7 +254,7 @@ public sealed class AcessosServico(BotConfig cfg, Action<string>? log = null, Fu
         if (a.VoucherId is not null) await unifi.ApagarVoucherAsync(a.VoucherId, ct);
         AplicarVoucher(a, v, agora);
         Db.Atualizar(a);
-        Db.Evento("Voucher trocado", a.Id, $"{a.Identificacao} · {antigo} → {a.CodigoFormatado} · {motivo}");
+        Db.Evento("Voucher trocado", a.Id, $"{a.Identificacao} · {antigo} → {a.CodigoFormatado} · {motivo}", manual ? null : AcessosDb.Robo);
     }
 
     // ---------------- Conexões ----------------

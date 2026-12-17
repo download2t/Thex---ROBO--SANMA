@@ -63,6 +63,12 @@ public sealed record Conexao(long Id, long AcessoId, string Mac, string Ip, stri
 
 public sealed record Evento(DateTime Quando, string Usuario, string Acao, long? AcessoId, string Detalhe);
 
+public sealed record EventoAcesso(long Id, DateTime Quando, string Usuario, string Acao, long? AcessoId, string Detalhe,
+    TipoAcesso? Tipo, string Nome, string? Identificacao, string? Reserva, string? Uh, string? Setor)
+{
+    public Movimento Movimento => Movimentos.Classificar(Acao);
+}
+
 /// <summary>
 /// Registro local dos acessos (SQLite em PastaTrabalho\acessos). Tem dados pessoais: fica só neste servidor.
 /// </summary>
@@ -291,11 +297,40 @@ public sealed class AcessosDb
 
     // ---------------- Eventos (auditoria) ----------------
 
-    public void Evento(string acao, long? acessoId, string detalhe)
+    /// <summary>
+    /// Quem está usando o robô (login da janela + usuário do Windows). Ações manuais ficam registradas em nome dele;
+    /// o que o robô faz sozinho (sincronização) é registrado como "robô".
+    /// </summary>
+    public static string UsuarioAtual { get; set; } = Environment.UserName;
+    public const string Robo = "robô";
+
+    public void Evento(string acao, long? acessoId, string detalhe, string? usuario = null, DateTime? quando = null)
     {
         using var c = Abrir();
         Exec(c, "INSERT INTO eventos (quando, usuario, acao, acesso_id, detalhe) VALUES ($q, $u, $a, $id, $d)",
-            ("$q", T(DateTime.Now)), ("$u", Environment.UserName), ("$a", acao), ("$id", acessoId), ("$d", detalhe));
+            ("$q", T(quando ?? DateTime.Now)), ("$u", usuario ?? UsuarioAtual), ("$a", acao), ("$id", acessoId), ("$d", detalhe));
+    }
+
+    /// <summary>Eventos de um período com os dados do acesso (para o painel de Histórico), mais recentes primeiro.</summary>
+    public List<EventoAcesso> EventosPeriodo(DateTime de, DateTime ate)
+    {
+        using var c = Abrir();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = """
+            SELECT e.id, e.quando, e.usuario, e.acao, e.acesso_id, e.detalhe, a.tipo, a.nome, a.sobrenome, a.identificacao, a.reserva, a.uh, a.setor
+            FROM eventos e LEFT JOIN acessos a ON a.id = e.acesso_id
+            WHERE e.quando >= $de AND e.quando < $ate ORDER BY e.quando DESC, e.id DESC
+            """;
+        cmd.Parameters.AddWithValue("$de", T(de));
+        cmd.Parameters.AddWithValue("$ate", T(ate));
+        using var r = cmd.ExecuteReader();
+        var l = new List<EventoAcesso>();
+        string? S(int i) => r.IsDBNull(i) ? null : r.GetString(i);
+        while (r.Read())
+            l.Add(new EventoAcesso(r.GetInt64(0), PT(r.GetString(1))!.Value, r.GetString(2), r.GetString(3), r.IsDBNull(4) ? null : r.GetInt64(4), S(5) ?? "",
+                S(6) is { } t && Enum.TryParse<TipoAcesso>(t, out var tipo) ? tipo : null,
+                $"{S(7)} {S(8)}".Trim(), S(9), S(10), S(11), S(12)));
+        return l;
     }
 
     public List<Evento> Eventos(long? acessoId = null, int max = 500)
