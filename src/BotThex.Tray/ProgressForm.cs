@@ -80,7 +80,7 @@ internal sealed class ProgressForm : Form
         MinimumSize = new Size(720, 480);
         BackColor = Color.White;
         ShowInTaskbar = true;
-        PosicionarPertoDoRelogio();
+        Centralizar();
 
         _lista.Columns.Add("#", 64);
         _lista.Columns.Add("Relatório", 190);
@@ -272,10 +272,13 @@ internal sealed class ProgressForm : Form
         PaginaMudou?.Invoke(p);
     }
 
-    private void PosicionarPertoDoRelogio()
+    /// <summary>Centraliza na tela onde está o mouse (a do ícone da bandeja), sem passar do tamanho da tela.</summary>
+    public void Centralizar()
     {
-        var area = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1280, 800);
-        Location = new Point(Math.Max(area.Left, area.Right - Width - 12), Math.Max(area.Top, area.Bottom - Height - 12));
+        var area = Screen.FromPoint(Cursor.Position).WorkingArea;
+        if (Width > area.Width) Width = area.Width;
+        if (Height > area.Height) Height = area.Height;
+        Location = new Point(area.Left + (area.Width - Width) / 2, area.Top + (area.Height - Height) / 2);
     }
 
     private void AjustarColunas()

@@ -369,6 +369,12 @@ internal sealed class TrayApp : ApplicationContext
     {
         if (!Sessao.Garantir()) return;
         if (pagina is not null) _form.MostrarPagina(pagina.Value);
+        // Abrindo (estava escondida na bandeja): aparece no centro da tela. Já aberta: fica onde o usuário deixou.
+        if (!_form.Visible || _form.WindowState == FormWindowState.Minimized)
+        {
+            if (_form.WindowState == FormWindowState.Minimized) _form.WindowState = FormWindowState.Normal;
+            if (_form.WindowState == FormWindowState.Normal) _form.Centralizar();
+        }
         _form.Show();
         if (_form.WindowState == FormWindowState.Minimized) _form.WindowState = FormWindowState.Normal;
         _form.Activate();

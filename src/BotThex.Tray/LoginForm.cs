@@ -1,4 +1,4 @@
-using System.Drawing.Drawing2D;
+﻿using System.Drawing.Drawing2D;
 
 namespace BotThex.Tray;
 
@@ -18,7 +18,7 @@ internal sealed class LoginForm : Form
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = MinimizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(680, 400);
+        ClientSize = new Size(680, 420);
         BackColor = Color.White;
         ShowInTaskbar = true;
         TopMost = true;
@@ -30,7 +30,20 @@ internal sealed class LoginForm : Form
         var usuario = new TextBox { Width = 300, Font = new Font("Segoe UI", 11f), PlaceholderText = "Usuário" };
         var senha = new TextBox { Width = 300, Font = new Font("Segoe UI", 11f), UseSystemPasswordChar = true, PlaceholderText = "Senha" };
         var mostrar = new CheckBox { Text = "Mostrar senha", AutoSize = true, ForeColor = Color.FromArgb(100, 116, 139), Margin = new Padding(0, 4, 0, 0) };
-        mostrar.CheckedChanged += (_, _) => senha.UseSystemPasswordChar = !mostrar.Checked;
+        var lembrar = new CheckBox { Text = "Lembrar a senha neste computador", AutoSize = true, ForeColor = Color.FromArgb(100, 116, 139), Margin = new Padding(0, 2, 0, 0) };
+        var salvo = Sessao.Salvo();
+        if (salvo is { } sv)
+        {
+            usuario.Text = sv.Login;
+            senha.Text = sv.Senha;
+            lembrar.Checked = true;
+        }
+        mostrar.CheckedChanged += (_, _) =>
+        {
+            // Senha lembrada não aparece em texto: mostrar só vale para o que for digitado agora
+            if (mostrar.Checked && salvo is not null && senha.Text == salvo.Value.Senha) { senha.Clear(); salvo = null; }
+            senha.UseSystemPasswordChar = !mostrar.Checked;
+        };
         var erro = new Label { AutoSize = true, ForeColor = Color.FromArgb(185, 28, 28), MaximumSize = new Size(300, 0), Margin = new Padding(0, 8, 0, 0) };
         var entrar = new Button
         {
@@ -57,7 +70,10 @@ internal sealed class LoginForm : Form
         coluna.Controls.Add(usuario);
         coluna.Controls.Add(Rotulo("Senha"));
         coluna.Controls.Add(senha);
-        coluna.Controls.Add(mostrar);
+        var opcoes = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0), FlowDirection = FlowDirection.TopDown };
+        opcoes.Controls.Add(mostrar);
+        opcoes.Controls.Add(lembrar);
+        coluna.Controls.Add(opcoes);
         coluna.Controls.Add(erro);
         coluna.Controls.Add(entrar);
         coluna.Controls.Add(cancelar);
@@ -71,13 +87,19 @@ internal sealed class LoginForm : Form
         entrar.Click += (_, _) =>
         {
             var msg = Sessao.Entrar(usuario.Text, senha.Text);
-            if (msg is null) { DialogResult = DialogResult.OK; Close(); return; }
+            if (msg is null)
+            {
+                if (lembrar.Checked) Sessao.Lembrar(usuario.Text, senha.Text); else Sessao.Esquecer();
+                DialogResult = DialogResult.OK; Close(); return;
+            }
+            // Senha lembrada que não vale mais (ex.: trocada): esquece para não errar de novo
+            if (salvo is not null && senha.Text == salvo.Value.Senha) { Sessao.Esquecer(); salvo = null; lembrar.Checked = false; }
             erro.Text = msg;
             senha.Clear();
             senha.Focus();
         };
         AcceptButton = entrar;
-        Shown += (_, _) => { coluna.Location = new Point(Math.Max(20, (direita.Width - coluna.Width) / 2), Math.Max(16, (direita.Height - coluna.Height) / 2)); usuario.Focus(); Activate(); };
+        Shown += (_, _) => { coluna.Location = new Point(Math.Max(20, (direita.Width - coluna.Width) / 2), Math.Max(16, (direita.Height - coluna.Height) / 2)); (salvo is null ? (Control)usuario : entrar).Focus(); Activate(); };
     }
 
     /// <summary>Faixa escura com o logo e o nome do robô.</summary>

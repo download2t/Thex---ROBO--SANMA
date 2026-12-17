@@ -1,4 +1,4 @@
-using System.Runtime.InteropServices;
+﻿using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using BotThex.Core.Acessos;
@@ -48,6 +48,26 @@ internal static class Sessao
         AcessosDb.UsuarioAtual = $"{u.Login} ({Environment.UserName})";
         Mudou?.Invoke();
         return null;
+    }
+
+    // ---------------- Lembrar a senha neste computador ----------------
+    // Fica no Gerenciador de Credenciais do Windows (protegido pelo usuário do Windows), como as chaves do THEx e do UniFi.
+    private const string AlvoSalvo = "BotThex:Login";
+
+    /// <summary>Usuário e senha lembrados neste computador (null = nada salvo).</summary>
+    public static (string Login, string Senha)? Salvo()
+    {
+        try { return BotThex.Core.Config.CredentialStore.Load(AlvoSalvo); } catch { return null; }
+    }
+
+    public static void Lembrar(string login, string senha)
+    {
+        try { BotThex.Core.Config.CredentialStore.Save(AlvoSalvo, login.Trim().ToLowerInvariant(), senha); } catch { /* sem cofre: só não lembra */ }
+    }
+
+    public static void Esquecer()
+    {
+        try { BotThex.Core.Config.CredentialStore.Delete(AlvoSalvo); } catch { }
     }
 
     public static void Sair()

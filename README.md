@@ -159,6 +159,7 @@ A janela do robô e as ações do menu da bandeja pedem usuário e senha. Isso i
 
 - **Usuário de teste:** fixo no código, `admin` (senha combinada com a equipe). Não há banco de usuários ainda.
 - **Senha no executável:** guardada como hash SHA-256, não em texto puro.
+- **Lembrar a senha neste computador:** opção da tela de login. Fica no Gerenciador de Credenciais do Windows (alvo `BotThex:Login`), protegida pelo usuário do Windows. Na próxima vez os campos já vêm preenchidos e basta apertar Entrar. Para esquecer, desmarque a opção ao entrar.
 - **Fim da sessão:** *Sair*, no rodapé do menu lateral, ou 15 minutos sem usar o computador. A janela fecha e o próximo acesso pede login.
 - **Tentativas erradas:** 5 seguidas bloqueiam por 30 segundos.
 - **Histórico:** login e logout ficam registrados.
