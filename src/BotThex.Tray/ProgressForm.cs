@@ -38,7 +38,7 @@ internal sealed class ProgressForm : Form
     private readonly Button _btPasta = SubItem("📁  Pasta de dados");
     private readonly FlowLayoutPanel _subRelatorios = Submenu();
     private readonly FlowLayoutPanel _subAcessos = Submenu();
-    private readonly Button _btSincronizar = SubItem("⟳   Sincronizar agora");
+    private readonly Button _btSincronizar = SubItem("⟳   Sincronização");
     private bool _fecharDeVerdade;
 
     public event EventHandler? ExecutarClicado;
@@ -46,7 +46,9 @@ internal sealed class ProgressForm : Form
     public event EventHandler? ManualClicado;
     public event EventHandler? ConfigClicado;
 
-    public enum Pagina { Relatorios, Acessos, Historico }
+    public enum Pagina { Relatorios, Acessos, Historico, Sincronizacao }
+    /// <summary>Acessos > Sincronização (automática pelo THEx ou manual com o PDF).</summary>
+    public SincronizacaoPanel Sincronizacao { get; }
     /// <summary>Menu lateral > Histórico (entradas e saídas de vouchers).</summary>
     public HistoricoPanel Historico { get; }
     private readonly Button _navHistorico;
@@ -120,10 +122,12 @@ internal sealed class ProgressForm : Form
         // Menu lateral: Relatórios (THEx → WebSanma) | Acessos (Wi-Fi)
         Acessos = new AcessosPanel(cfg) { Visible = false };
         Historico = new HistoricoPanel(cfg) { Visible = false };
+        Sincronizacao = new SincronizacaoPanel(cfg) { Visible = false };
         var conteudo = new Panel { Dock = DockStyle.Fill };
         conteudo.Controls.Add(raiz);
         conteudo.Controls.Add(Acessos);
         conteudo.Controls.Add(Historico);
+        conteudo.Controls.Add(Sincronizacao);
         var menu = new FlowLayoutPanel
         {
             Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false,
@@ -148,15 +152,14 @@ internal sealed class ProgressForm : Form
         var btConexoes = SubItem("↻   Atualizar conexões");
         var btUnifi = SubItem("⚙   Configurar UniFi");
         _subAcessos.Controls.AddRange([_btSincronizar, btFuncionario, btImportar, btConexoes, btUnifi]);
-        _btSincronizar.Click += (_, _) => Acessos.Sincronizar();
+        _btSincronizar.Click += (_, _) => MostrarPagina(Pagina.Sincronizacao);
         btFuncionario.Click += (_, _) => Acessos.NovoFuncionario();
         btImportar.Click += (_, _) => Acessos.ImportarPlanilha();
         btConexoes.Click += async (_, _) => { btConexoes.Enabled = false; try { await Acessos.AtualizarConexoesAsync(); } finally { btConexoes.Enabled = true; } };
         btUnifi.Click += (_, _) => Acessos.Configurar();
         Acessos.OcupadoMudou += (_, _) =>
         {
-            _btSincronizar.Enabled = !Acessos.Ocupado;
-            _btSincronizar.Text = Acessos.Ocupado ? "⟳   Sincronizando..." : "⟳   Sincronizar agora";
+            _btSincronizar.Text = Acessos.Ocupado ? "⟳   Sincronizando..." : "⟳   Sincronização";
         };
 
         menu.Controls.Add(_navRelatorios);
@@ -245,19 +248,27 @@ internal sealed class ProgressForm : Form
     {
         PaginaAtual = p;
         _subRelatorios.Visible = p == Pagina.Relatorios;
-        _subAcessos.Visible = p == Pagina.Acessos;
+        _subAcessos.Visible = p is Pagina.Acessos or Pagina.Sincronizacao;
+        Sincronizacao.Visible = p == Pagina.Sincronizacao;
+        // Sub-item da página aberta fica destacado
+        _btSincronizar.BackColor = p == Pagina.Sincronizacao ? Color.FromArgb(30, 58, 138) : FundoSubmenu;
+        _btSincronizar.ForeColor = p == Pagina.Sincronizacao ? Color.White : Color.FromArgb(203, 213, 225);
         _subHistorico.Visible = p == Pagina.Historico;
         Historico.Visible = p == Pagina.Historico;
         if (p == Pagina.Historico) Historico.Recarregar();
         _paginaRelatorios.Visible = p == Pagina.Relatorios;
         Acessos.Visible = p == Pagina.Acessos;
-        foreach (var (b, sel) in new[] { (_navRelatorios, p == Pagina.Relatorios), (_navAcessos, p == Pagina.Acessos), (_navHistorico, p == Pagina.Historico) })
+        foreach (var (b, sel) in new[] { (_navRelatorios, p == Pagina.Relatorios), (_navAcessos, p is Pagina.Acessos or Pagina.Sincronizacao), (_navHistorico, p == Pagina.Historico) })
         {
             b.BackColor = sel ? Color.FromArgb(37, 99, 235) : FundoMenu;
             b.ForeColor = sel ? Color.White : Color.FromArgb(203, 213, 225);
             b.FlatAppearance.MouseOverBackColor = sel ? Color.FromArgb(37, 99, 235) : Color.FromArgb(30, 41, 59);
         }
-        Text = p switch { Pagina.Relatorios => "Robô THEx — Relatórios", Pagina.Acessos => "Robô THEx — Acessos ao Wi-Fi", _ => "Robô THEx — Histórico de vouchers" };
+        Text = p switch
+        {
+            Pagina.Relatorios => "Robô THEx — Relatórios", Pagina.Acessos => "Robô THEx — Acessos ao Wi-Fi",
+            Pagina.Sincronizacao => "Robô THEx — Sincronização dos acessos", _ => "Robô THEx — Histórico de vouchers",
+        };
         PaginaMudou?.Invoke(p);
     }
 

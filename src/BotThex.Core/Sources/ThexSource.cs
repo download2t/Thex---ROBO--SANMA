@@ -32,12 +32,26 @@ public sealed class ThexSource(BotConfig cfg) : IReportSource
         {
             etapa("Abrindo navegador");
             await FecharNavegadorAsync();
-            _pw = await Playwright.CreateAsync();
-            _browser = await _pw.Chromium.LaunchAsync(new BrowserTypeLaunchOptions
+            // Sem limite, um driver do Playwright travado prendia a execução para sempre (e com ela a trava global do robô).
+            var inicio = DateTime.Now;
+            try
             {
-                Channel = string.IsNullOrWhiteSpace(cfg.NavegadorCanal) ? null : cfg.NavegadorCanal,
-                Headless = cfg.Headless,
-            });
+                _pw = await Playwright.CreateAsync().WaitAsync(LimiteNavegador, ct);
+                _browser = await _pw.Chromium.LaunchAsync(new BrowserTypeLaunchOptions
+                {
+                    Channel = string.IsNullOrWhiteSpace(cfg.NavegadorCanal) ? null : cfg.NavegadorCanal,
+                    Headless = cfg.Headless,
+                    Timeout = (float)LimiteNavegador.TotalMilliseconds,
+                }).WaitAsync(LimiteNavegador + TimeSpan.FromSeconds(15), ct);
+            }
+            catch (TimeoutException)
+            {
+                _browser = null;
+                try { _pw?.Dispose(); } catch { }
+                _pw = null;
+                EncerrarDriversDesde(inicio);
+                throw new TimeoutException($"O navegador não abriu em {LimiteNavegador.TotalSeconds:0} s (o driver travou). Fechei o que ficou aberto; a próxima tentativa abre de novo.");
+            }
             _context = await _browser.NewContextAsync(new BrowserNewContextOptions
             {
                 AcceptDownloads = true,
@@ -151,11 +165,30 @@ public sealed class ThexSource(BotConfig cfg) : IReportSource
         catch { return null; }
     }
 
+    private static readonly TimeSpan LimiteNavegador = TimeSpan.FromSeconds(60);
+
+    /// <summary>Mata drivers do Playwright (node.exe da pasta .playwright do robô) abertos a partir de "desde" — os desta tentativa que travaram.</summary>
+    private static void EncerrarDriversDesde(DateTime desde)
+    {
+        foreach (var p in System.Diagnostics.Process.GetProcessesByName("node"))
+        {
+            try
+            {
+                if (p.StartTime >= desde.AddSeconds(-2) &&
+                    p.MainModule?.FileName?.Contains(Path.Combine(AppContext.BaseDirectory, ".playwright"), StringComparison.OrdinalIgnoreCase) == true)
+                    p.Kill(entireProcessTree: true);
+            }
+            catch { /* sem acesso ou já saiu */ }
+            finally { p.Dispose(); }
+        }
+    }
+
     private async Task FecharNavegadorAsync()
     {
-        try { if (_context is not null) await _context.CloseAsync(); } catch { }
-        try { if (_browser is not null) await _browser.CloseAsync(); } catch { }
-        _pw?.Dispose();
+        // Fechar também pode travar se o driver morreu: espera no máximo 15 s por etapa
+        try { if (_context is not null) await _context.CloseAsync().WaitAsync(TimeSpan.FromSeconds(15)); } catch { }
+        try { if (_browser is not null) await _browser.CloseAsync().WaitAsync(TimeSpan.FromSeconds(15)); } catch { }
+        try { _pw?.Dispose(); } catch { }
         _page = null; _context = null; _browser = null; _pw = null;
         _logado = false;
     }

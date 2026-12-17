@@ -41,8 +41,9 @@ public sealed class AcessosServico(BotConfig cfg, Action<string>? log = null, Fu
     // ---------------- Hóspedes ----------------
 
     /// <param name="simular">True = só diz o que faria (não fala com o UniFi nem grava).</param>
+    /// <param name="origem">Null = sincronização do robô (THEx). Preenchido = feita à mão (ex.: "PDF manual: arquivo.pdf"), em nome do usuário logado.</param>
     public async Task<ResultadoSync> SincronizarHospedesAsync(IReadOnlyList<HospedesCasaParser.Reserva> reservas, DateTime agora,
-        bool simular = false, CancellationToken ct = default)
+        bool simular = false, CancellationToken ct = default, string? origem = null)
     {
         var hoje = DateOnly.FromDateTime(agora);
         var avisos = new List<string>();
@@ -128,9 +129,50 @@ public sealed class AcessosServico(BotConfig cfg, Action<string>? log = null, Fu
         removidos += r2.Removidos; erros += r2.Erros;
         if (!simular)
             Db.Evento(Movimentos.Sincronizacao, null,
-                $"{noRelatorio} hóspede(s) no relatório · {criados} criado(s) · {atualizados} atualizado(s) · {removidos} removido(s)" +
-                (erros > 0 ? $" · {erros} erro(s)" : "") + (avisos.Count > 0 ? $" · {avisos.Count} aviso(s)" : ""), AcessosDb.Robo);
+                (origem is null ? "" : origem + " · ") + $"{noRelatorio} hóspede(s) no relatório · {criados} criado(s) · {atualizados} atualizado(s) · {removidos} removido(s)" +
+                (erros > 0 ? $" · {erros} erro(s)" : "") + (avisos.Count > 0 ? $" · {avisos.Count} aviso(s)" : ""), origem is null ? AcessosDb.Robo : null);
         return new ResultadoSync(criados, atualizados, removidos, erros, avisos);
+    }
+
+    // ---------------- Sincronização manual (PDF exportado do THEx) ----------------
+
+    /// <summary>Prévia de um PDF do Hóspedes na Casa: o que tem nele e o que a sincronização faria.</summary>
+    public sealed record PreviaPdf(string Arquivo, DateTime? GeradoEm, IReadOnlyList<HospedesCasaParser.Reserva> Reservas,
+        ResultadoSync Simulacao, IReadOnlyList<string> Avisos, string? Bloqueio)
+    {
+        public int Hospedes => Reservas.Sum(r => r.Hospedes.Count);
+        /// <summary>Pode aplicar? (Bloqueio = motivo para não aplicar, ex.: PDF de outro dia.)</summary>
+        public bool PodeAplicar => Bloqueio is null;
+    }
+
+    /// <summary>
+    /// Lê o PDF e simula a sincronização (não fala com o UniFi nem grava). Só aceita o relatório gerado hoje:
+    /// um PDF antigo faria hóspedes que chegaram depois parecerem "saídos" e perderiam o acesso.
+    /// </summary>
+    public async Task<PreviaPdf> PreverPdfAsync(string arquivo, DateTime agora, CancellationToken ct = default)
+    {
+        if (!File.Exists(arquivo)) throw new FileNotFoundException("Arquivo não encontrado.", arquivo);
+        if (!string.Equals(Path.GetExtension(arquivo), ".pdf", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Escolha o PDF do relatório Hóspedes na Casa exportado do THEx.");
+        var parser = Reports.ReportParsers.Get("hospedes-casa") ?? throw new InvalidOperationException("Leitor do Hóspedes na Casa não encontrado.");
+        var rel = parser.Parse(arquivo); // ReportFormatException se não for o relatório certo
+        var reservas = HospedesCasaParser.Reservas(rel);
+        string? bloqueio = null;
+        if (rel.GeradoNoThexEm is { } g && g.Date != agora.Date)
+            bloqueio = $"Este PDF foi gerado no THEx em {g:dd/MM/yyyy HH:mm}. Gere o relatório de hoje: com um PDF antigo, quem chegou depois pareceria ter saído e perderia o acesso.";
+        else if (reservas.Count == 0)
+            bloqueio = "O relatório não tem nenhum hóspede — nada a sincronizar (se o hotel não está vazio, confira o filtro no THEx).";
+        var sim = await SincronizarHospedesAsync(reservas, agora, simular: true, ct);
+        var avisos = rel.Avisos.Concat(sim.Avisos).ToList();
+        if (rel.GeradoNoThexEm is null) avisos.Add("Não achei a data de geração no PDF — confira se é o relatório de hoje antes de aplicar.");
+        return new PreviaPdf(arquivo, rel.GeradoNoThexEm, reservas, sim, avisos, bloqueio);
+    }
+
+    /// <summary>Aplica a prévia (cria/atualiza/remove vouchers no UniFi). Registrado no histórico em nome do usuário logado.</summary>
+    public Task<ResultadoSync> SincronizarPdfAsync(PreviaPdf previa, DateTime agora, CancellationToken ct = default)
+    {
+        if (!previa.PodeAplicar) throw new InvalidOperationException(previa.Bloqueio);
+        return SincronizarHospedesAsync(previa.Reservas, agora, simular: false, ct, origem: $"PDF manual ({Path.GetFileName(previa.Arquivo)})");
     }
 
     /// <summary>Apaga os vouchers cujo dia de remoção chegou (hóspedes e funcionários).</summary>

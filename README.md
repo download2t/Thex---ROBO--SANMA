@@ -125,6 +125,23 @@ A janela do robô tem um menu lateral: **Relatórios** (THEx → WebSanma) e **A
 
 Configuração: menu lateral *Acessos > Configurar UniFi*.
 
+### Sincronização (automática ou manual com PDF)
+
+Menu lateral *Acessos > Sincronização*. Há dois caminhos para atualizar os vouchers dos hóspedes:
+
+- **Automática (THEx):** o robô baixa o Hóspedes na Casa a cada N minutos. Liga, desliga e muda o intervalo aqui mesmo, e há o botão *Baixar do THEx e sincronizar agora*.
+- **Manual (PDF):** para quando o download automático estiver com problema.
+  1. No THEx, exporte o relatório Hóspedes na Casa em PDF.
+  2. Arraste o arquivo para a área indicada, ou clique nela para escolher.
+  3. Confira a prévia: data de geração, reservas, hóspedes e quantos vouchers serão criados, atualizados e removidos.
+  4. Clique em *Aplicar sincronização*.
+
+  O PDF não é copiado nem guardado.
+  - **Só vale o relatório gerado hoje.** Com um PDF antigo, quem chegou depois pareceria ter saído e perderia o acesso. O robô recusa e explica.
+  - **Aplicar o mesmo PDF de novo não duplica.**
+  - **Histórico:** a sincronização manual fica registrada em nome de quem estava logado, com o nome do arquivo.
+
+Se a sincronização automática falhar, o aviso da bandeja lembra do caminho manual.
 ### Histórico de vouchers
 
 Menu lateral *Histórico*: painel para acompanhar se os acessos estão funcionando.

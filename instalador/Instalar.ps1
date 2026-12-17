@@ -18,6 +18,10 @@ try {
     Get-Process BotThex.Tray, BotThex.Cli -ErrorAction SilentlyContinue |
         Where-Object { $_.Path -and $_.Path.StartsWith($Destino, [StringComparison]::OrdinalIgnoreCase) } |
         ForEach-Object { Passo "Fechando o robô aberto (PID $($_.Id))"; $_.CloseMainWindow() | Out-Null; Start-Sleep 2; if (-not $_.HasExited) { Stop-Process -Id $_.Id -Force } }
+    # Driver do navegador (node.exe do Playwright) que tenha ficado preso de uma execução travada
+    Get-Process node -ErrorAction SilentlyContinue |
+        Where-Object { $_.Path -and $_.Path.StartsWith((Join-Path $Destino '.playwright'), [StringComparison]::OrdinalIgnoreCase) } |
+        ForEach-Object { Passo "Fechando o driver do navegador (PID $($_.Id))"; Stop-Process -Id $_.Id -Force }
 
     # 2. Copia os arquivos (mantém appsettings.Local.json de uma instalação anterior)
     $origem = Join-Path $aqui 'app'

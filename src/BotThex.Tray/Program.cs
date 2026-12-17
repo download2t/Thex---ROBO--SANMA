@@ -61,6 +61,8 @@ internal static class Program
                 Salvar(j, Path.Combine(args[1], nome + "-relatorios.png"));
                 j.MostrarPagina(ProgressForm.Pagina.Acessos); j.Acessos.Recarregar(); Application.DoEvents();
                 Salvar(j, Path.Combine(args[1], nome + "-acessos.png"));
+                j.MostrarPagina(ProgressForm.Pagina.Sincronizacao); j.Sincronizacao.DefinirStatus("Sincronização automática a cada 240 min · última 17/12 09:39: 3 voucher(s) criado(s), 5 atualizado(s), 2 removido(s) · próxima 13:39", false); Application.DoEvents();
+                Salvar(j, Path.Combine(args[1], nome + "-sincronizacao.png"));
                 j.MostrarPagina(ProgressForm.Pagina.Historico); Application.DoEvents();
                 Salvar(j, Path.Combine(args[1], nome + "-historico.png"));
                 j.Close();
@@ -77,14 +79,42 @@ internal static class Program
         }
 
         using var mutex = new Mutex(true, @"Local\BotThex.Tray", out var primeiro);
-        if (!primeiro)
-        {
-            MessageBox.Show("O Robô THEx já está rodando (veja o ícone perto do relógio).", "Robô THEx", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            return;
-        }
-
         ApplicationConfiguration.Initialize();
+        if (!primeiro && !SubstituirInstanciaTravada(mutex)) return;
+
         Application.Run(new TrayApp());
+        // Garante que o processo termina mesmo se algo em segundo plano (driver do navegador) ainda estiver preso
+        Environment.Exit(0);
+    }
+
+    /// <summary>
+    /// Já existe um robô aberto. Normalmente basta usar o ícone da bandeja; mas se a outra cópia travou sem ícone,
+    /// o usuário pode encerrá-la daqui (pede login, como "Encerrar o robô") e esta assume.
+    /// </summary>
+    private static bool SubstituirInstanciaTravada(Mutex mutex)
+    {
+        var r = MessageBox.Show(
+            "O Robô THEx já está rodando neste computador (ícone perto do relógio — pode estar na setinha ^ da bandeja).\n\n" +
+            "Se o ícone não aparece em lugar nenhum, a outra cópia travou. Quer encerrá-la e abrir o robô de novo?",
+            "Robô THEx", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
+        if (r != DialogResult.Yes || !Sessao.Garantir()) return false;
+
+        var eu = Environment.ProcessId;
+        var caminho = Environment.ProcessPath;
+        foreach (var p in System.Diagnostics.Process.GetProcessesByName("BotThex.Tray"))
+        {
+            try { if (p.Id != eu && string.Equals(p.MainModule?.FileName, caminho, StringComparison.OrdinalIgnoreCase)) p.Kill(entireProcessTree: true); }
+            catch { /* sem acesso ou já saiu */ }
+            finally { p.Dispose(); }
+        }
+        try
+        {
+            if (mutex.WaitOne(TimeSpan.FromSeconds(15))) return true;
+        }
+        catch (AbandonedMutexException) { return true; } // a outra cópia morreu segurando: agora é nossa
+        MessageBox.Show("Não consegui encerrar a outra cópia do robô. Reinicie o computador ou encerre BotThex.Tray no Gerenciador de Tarefas.",
+            "Robô THEx", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        return false;
     }
 
     private static ImportarFuncionariosForm ImportarDemo(BotThex.Core.Acessos.AcessosServico demo, BotThex.Core.Config.BotConfig cfg)
